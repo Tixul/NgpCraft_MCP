@@ -1,6 +1,6 @@
 """NgpCraft Studio (GB Studio projects compiled for the NGPC by the NgpCraft V3) for an agent.
 
-    python ngpc_studio.py check --project P [--out DIR] [--no-build] [--v3 DIR] [--toolchain DIR]
+    python ngpc_studio.py check --project P [--out DIR] [--no-build] [--gbs-deps DIR] [--v3 DIR] [--toolchain DIR]
     python ngpc_studio.py run   --project P --out DIR [--scene NAME] [--steps JSON] [--bios FILE] ...
     python ngpc_studio.py save  (--rom FILE | --flash FILE) --export DIR
 
@@ -239,6 +239,168 @@ def group_warnings(warnings, examples=2):
     return [{"kind": k, **v} for k, v in groups.items()]
 
 
+# ------------------------------------------------------------------ where a message points
+_SCENE_AT = re.compile(r"^scene (\d+) ([^:]+): (.*)$", re.S)
+# a file, then optionally a JSON path that starts like script[3] (custom event hops may follow), then ": cause";
+# searched anywhere: some V3 messages put a heading line first ("scene init threads (contract C10):\n  ...")
+_FILE_AT = re.compile(r"((?:project|assets)/[^:\s]+?\.gbs(?:res|proj))(?::([A-Za-z]\w*\[\d+\][^\n]*?))?: (.*)$", re.S)
+_STEP = re.compile(r"^([^\[\]]+)(?:\[(\d+)\])?$")
+
+
+def _event_at(data, path):
+    """The event at a path like script[1].children.true[0]; None past a custom event hop."""
+    node = data
+    for step in path.split("."):
+        m = _STEP.match(step.strip())
+        if not m or not isinstance(node, dict) or m.group(1) not in node:
+            return None
+        node = node[m.group(1)]
+        if m.group(2) is not None:
+            if not isinstance(node, list) or int(m.group(2)) >= len(node):
+                return None
+            node = node[int(m.group(2))]
+    return node if isinstance(node, dict) and "command" in node else None
+
+
+def locate(message, root):
+    """A V3 / loader message split into its place (file, resource, name, scene, JSON path, event id and command
+    read back from the file, custom event hops) and its cause."""
+    out = {"cause": message}
+    rest = message
+    m = _SCENE_AT.match(rest)
+    if m:
+        out["scene"] = {"index": int(m.group(1)), "name": m.group(2).strip()}
+        rest = m.group(3)
+    m = _FILE_AT.search(rest)
+    if not m:
+        out["cause"] = rest
+        return out
+    out.update(file=m.group(1), cause=m.group(3))
+    if rest[:m.start()].strip():
+        out["context"] = rest[:m.start()].strip().rstrip(":")
+    try:
+        data = read_json(Path(root) / m.group(1))
+    except Exception:
+        return out
+    out["resource"], out["name"] = data.get("_resourceType"), data.get("name")
+    if m.group(2):
+        out["path"] = m.group(2)
+        direct, _, via = m.group(2).partition(" (custom event ")
+        if via:
+            out["via"] = "custom event " + via
+        event = _event_at(data, direct)
+        if event:
+            out["event_id"], out["command"] = event.get("id"), event.get("command")
+    return out
+
+
+# ------------------------------------------------------------------ coherence
+GLOBAL_VARIABLES = 512      # GB Studio: global variables "0".."511" (locals "L0".., temporaries "T0"..)
+
+
+def _events_with_paths(events, path, found):
+    for i, e in enumerate(events or []):
+        if isinstance(e, dict) and "command" in e:
+            here = f"{path}[{i}]"
+            found.append((here, e))
+            for key, sub in (e.get("children") or {}).items():
+                _events_with_paths(sub, f"{here}.children.{key}", found)
+
+
+def _variables_in(value):
+    if isinstance(value, dict):
+        if value.get("type") == "variable" and isinstance(value.get("value"), str):
+            yield value["value"]
+        for v in value.values():
+            if isinstance(v, (dict, list)):
+                yield from _variables_in(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from _variables_in(v)
+
+
+def coherence(root):
+    """What GB Studio and the V3 accept SILENTLY but is a mistake: the game does something else than written.
+    Start scene or background id that matches nothing (GB Studio takes the first scene / drops it), an image
+    missing beside its .gbsres, a global variable number past 511."""
+    errors = []
+    root = Path(root)
+
+    def ids(pattern):
+        found = {}
+        for f in sorted(root.glob(pattern)):
+            try:
+                d = read_json(f)
+            except Exception:
+                continue        # unreadable JSON: the export names it
+            found[d.get("id")] = (f, d)
+        return found
+
+    scenes, backgrounds = ids("project/scenes/*/scene.gbsres"), ids("assets/backgrounds/*.gbsres")
+    try:
+        start = read_json(root / "project/settings.gbsres").get("startSceneId")
+    except Exception:
+        start = None
+    if start not in scenes:
+        errors.append({"rule": "start-scene-missing", "file": "project/settings.gbsres", "resource": "settings",
+                       "cause": f"startSceneId {start!r} matches no scene: GB Studio and the V3 silently start on "
+                                "the first scene instead.", "fix": "Set startSceneId to the id of the title scene."})
+    for f, d in scenes.values():
+        if d.get("backgroundId") not in backgrounds:
+            errors.append({"rule": "background-missing", "file": f.relative_to(root).as_posix(), "resource": "scene",
+                           "name": d.get("name"), "cause": f"backgroundId {d.get('backgroundId')!r} matches no "
+                           "assets/backgrounds/*.gbsres.", "fix": "Use the id of an existing background resource."})
+    for f in sorted(root.glob("assets/**/*.gbsres")):
+        image = f.with_suffix("")       # foo.png.gbsres describes foo.png
+        if not image.exists():
+            errors.append({"rule": "asset-file-missing", "file": f.relative_to(root).as_posix(),
+                           "cause": f"{image.name} is missing beside its resource.",
+                           "fix": f"Add {image.relative_to(root).as_posix()} or remove the resource."})
+    for f in sorted(root.glob("project/**/*.gbsres")):
+        try:
+            data = read_json(f)
+        except Exception:
+            continue
+        rel = f.relative_to(root).as_posix()
+        for key, value in data.items():
+            if not (key == "script" or key.endswith("Script")) or not isinstance(value, list):
+                continue
+            found = []
+            _events_with_paths(value, key, found)
+            for here, e in found:
+                args = e.get("args") or {}
+                names = [v for k, v in args.items() if k == "variable" and isinstance(v, str)] + list(_variables_in(args))
+                for n in names:
+                    if n.isdigit() and int(n) >= GLOBAL_VARIABLES:
+                        errors.append({"rule": "variable-out-of-range", "file": rel, "resource": data.get("_resourceType"),
+                                       "name": data.get("name"), "path": here, "event_id": e.get("id"),
+                                       "command": e.get("command"),
+                                       "cause": f"global variable {n} does not exist (GB Studio has {GLOBAL_VARIABLES}).",
+                                       "fix": f"Use a variable between 0 and {GLOBAL_VARIABLES - 1}."})
+    return errors
+
+
+# ------------------------------------------------------------------ GB Studio's own loader
+def official_loader(gbsproj, v3, deps):
+    """GB Studio 4.3.2's published loader (V3 tools/migrate_gbstudio.py, through Node): would the editor open the
+    project, and which events does the V3 not implement. Optional: needs the V3's development tree (its tools/
+    folder) and node_modules with GB Studio's pinned migration dependencies (gbs_deps / NGPCRAFT_GBS_DEPS)."""
+    deps = deps or os.environ.get("NGPCRAFT_GBS_DEPS")
+    if not deps:
+        return {"skipped": "pass gbs_deps (or set NGPCRAFT_GBS_DEPS): node_modules with GB Studio 4.3.2's migration "
+                           "dependencies"}
+    if not (Path(v3) / "tools" / "migrate_gbstudio.py").exists():
+        return {"skipped": "this V3 has no tools/migrate_gbstudio.py (an installed editor's copy): pass the V3's "
+                           "development folder as v3_root"}
+    from tools.migrate_gbstudio import migrate
+    with tempfile.TemporaryDirectory(prefix="ngpc_studio_loader_") as temp:
+        report = migrate(Path(gbsproj), Path(temp) / "migrated", Path(deps))
+    return {"resources": report["resources"],
+            "unimplemented_commands": {c: report["active_commands"].get(c, [])[:5]
+                                       for c in report["unimplemented_commands"]},
+            "warnings": report["warnings"][:20]}
+
+
 # ------------------------------------------------------------------ check
 def cmd_check(a):
     v3 = use_v3(a.v3)
@@ -263,6 +425,22 @@ def cmd_check(a):
             shown.append(f)
     report = {"ok": True, "v3_root": v3, "project": str(gbsproj), "out": str(out),
               "scenes": scene_summary(res), "lint_summary": summary, "lint": shown[:40]}
+    report["coherence"] = coherence(root)
+    if report["coherence"]:
+        report.update(ok=False, stage="coherence",
+                      error=f"{len(report['coherence'])} silent mistake(s): see `coherence` (file, cause, fix)")
+        return report
+    try:
+        report["official_loader"] = official_loader(gbsproj, v3, a.gbs_deps)
+    except Exception as exc:
+        report["official_loader"] = {"error": f"{type(exc).__name__}: {exc}"[:3000]}
+        report.update(ok=False, stage="official_loader", error="GB Studio 4.3.2's loader refused the project")
+        return report
+    if report["official_loader"].get("unimplemented_commands"):
+        report.update(ok=False, stage="official_loader",
+                      error="events the NgpCraft V3 does not implement: "
+                            + ", ".join(report["official_loader"]["unimplemented_commands"]))
+        return report
     try:
         from ngpcraft.scene_budget import project_budget
         budget = project_budget(str(root))
@@ -277,7 +455,8 @@ def cmd_check(a):
     try:
         manifest = export_project(str(root), str(export))
     except Exception as exc:
-        report.update(ok=False, stage="export", error=f"{type(exc).__name__}: {exc}"[:6000])
+        report.update(ok=False, stage="export", error=f"{type(exc).__name__}: {exc}"[:6000],
+                      error_at=locate(str(exc), root))
         if "unknown NGPC extension" in str(exc) or "unknown field" in str(exc):
             report["hint"] = ("The project uses NgpCraft settings this V3 does not know: it is older than the editor "
                               "that wrote the project. Point v3_root (or NGPCRAFT_V3_HOME) to a newer V3, or update "
@@ -286,7 +465,8 @@ def cmd_check(a):
     report["export"] = {"dir": str(export),
                         "script_bytes": sum(v.get("bytes", 0) for v in manifest.get("scripts", {}).values()),
                         "variables": len(manifest.get("variables", {})),
-                        "warnings": group_warnings(manifest.get("warnings"))}
+                        "warnings": group_warnings(manifest.get("warnings")),
+                        "warnings_at": [locate(str(w), root) for w in (manifest.get("warnings") or [])[:30]]}
     if a.no_build:
         return report
     from ngpcraft.toolchain import build_rom
@@ -586,6 +766,7 @@ def main():
     c.add_argument("--project", required=True)
     c.add_argument("--out")
     c.add_argument("--no-build", action="store_true")
+    c.add_argument("--gbs-deps", help="node_modules with GB Studio 4.3.2's migration dependencies (official loader)")
     c.add_argument("--v3")
     c.add_argument("--toolchain")
     r = sub.add_parser("run")

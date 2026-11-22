@@ -8,7 +8,9 @@ platformer (stages, bosses, menus, saves) with it; each says what to do and why.
 ## 1. Work loop
 
 1. Write events with **`ngpc_studio_event`** first: never guess an event's JSON.
-2. Validate with **`ngpc_studio_check`** after each edit (lint, per-scene budget, compile, ROM, save capacity).
+2. Validate with **`ngpc_studio_check`** after each edit (lint, silent mistakes in `coherence`, GB Studio's own
+   loader when `gbs_deps` is given, per-scene budget, compile, ROM, save capacity). A refusal comes back with
+   `error_at`: the file, the resource's name and the event (id, command, path) to fix.
 3. Prove it with **`ngpc_studio_run`**: start on the scene, play a short scenario, LOOK at the screenshots
    and read the variables by name. A counter that says "done" is not a playable game; the picture is.
 4. Saves: test across a power cycle (`reboot: true` in a run), read the slots with **`ngpc_studio_save`**.
@@ -72,6 +74,13 @@ platformer (stages, bosses, menus, saves) with it; each says what to do and why.
   facing away from the wall it grips, or it shows inverted.
 - **Ladders:** the player is centred on ONE 8 px ladder tile; a 16 px ladder is its left tile with
   LADDER collision (the top tile on both).
+- **Top-down: actors BLOCK the player.** A pickup drawn by an actor with a trigger under it is never
+  picked: the player stops against the actor. Turn the actor's collisions off at scene init
+  (`EVENT_ACTOR_COLLISIONS_DISABLE`), then the trigger fires; guard it with a variable so it counts once.
+- **The game clock restarts at every scene load** (the V3's `ngc_game_time`): timings written against it
+  are per scene. Test tools that time inputs on it replay them in every scene.
+- **The base project's dialogue frame (`assets/ui/frame.png`) has 4 shades in some tiles**; an NGPC plane
+  tile shows 3 and the compiler warns per tile. Merge the two middle shades.
 
 ## 5. Saves on the NGPC
 

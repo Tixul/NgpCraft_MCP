@@ -40,7 +40,9 @@ await check("event: refused ones are listed", () => studio_event.handler({ statu
   (r) => (r.total > 0 ? null : "no refused event"));
 const out = resolve(work, "check");
 const c = await check("check: export + build", () => studio_check.handler({ project_path: project, out_dir: out, v3_root: v3 }),
-  (r) => (!r.ok ? `${r.stage}: ${r.error}` : !r.build?.rom ? "no ROM" : !Array.isArray(r.budget) ? "no budget" : null));
+  (r) => (!r.ok ? `${r.stage}: ${r.error}` : !r.build?.rom ? "no ROM" : !Array.isArray(r.budget) ? "no budget"
+    : !Array.isArray(r.coherence) ? "no coherence" : !r.official_loader ? "no official_loader"
+    : !Array.isArray(r.export?.warnings_at) ? "no warnings_at" : null));
 if (c) {
   const exportDir = c.export.dir;
   const runOut = join(work, "run");

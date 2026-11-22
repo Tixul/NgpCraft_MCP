@@ -3,6 +3,16 @@
 
 ## Unreleased
 
+- **`ngpc_studio_check` says WHERE, and catches silent mistakes.** New `coherence` step: a start scene or a
+  background id that matches nothing (GB Studio and the V3 silently take the first scene / drop it), an image
+  missing beside its `.gbsres`, a global variable past 511 — each stops the check with file, cause and fix.
+  A V3 refusal now also comes back as `error_at` (file, resource name, scene, JSON path, and the event's id
+  and command read back from the file, custom event hops), and `export.warnings_at` locates the first 30
+  warnings the same way. Optional `official_loader`: GB Studio 4.3.2's published loader (would the editor open
+  the project, events the V3 does not implement), with `gbs_deps` / `NGPCRAFT_GBS_DEPS` and the V3's
+  development folder; otherwise reported as `skipped` with the reason. `smoke_studio_tools.mjs` asserts the
+  new fields.
+
 - **Flash saves: the watchdog is never switched off any more (validated on a console).** The
   templates' erase stub disabled it (`0x14`→WDMOD, `0xB1`→WDCR) and turned it back on with a fixed
   `0xF0`; on hardware a block erase then switched the console off one time in two, with no power
