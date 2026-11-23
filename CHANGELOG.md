@@ -3,6 +3,21 @@
 
 ## Unreleased
 
+- **Corpus: translating commercial games, frame budget, exact stack measurement, and four corrections.**
+  New page `wiki/06_Pipeline-and-Patterns/Translating-Commercial-ROMs.md` (making room on a second chip, the
+  `FF` end-of-chip zone that is really the save, the save block that moves with chip size, following the
+  script interpreter, false pointer sites, re-inserting text, fonts and accents, shared tiles, identity build,
+  reproducible IPS release). Measuring Performance §4.10-4.11 (about 7 800 instructions per frame from the
+  cartridge, hot code in internal RAM and its rules), §5.5 (stack lowest point by write log; the BIOS pushes
+  12 bytes on the interrupted stack), §6.4-6.5 (VRAM writes during display, Z80 RAM). Build Toolchain: cc900
+  can stop with no message; assembler traps for code copied to RAM; AS as a second opinion. Assembly: `SCF` /
+  `CCF` keep Z; the two encodings of block copies. Storage §5.0e: cartridges above 2 MB are two chips.
+  **Corrected:** the language byte is 0 = Japanese, 1 = English (SysWork.txt) — Localization and its examples
+  said the opposite; CS1 is the second chip of 32 Mbit cartridges, not an empty development slot; the
+  constant-fill `ldirw` example copied the word *before* the buffer; `bugs_silicon.json`: the LDIRW entry
+  (now `LDIR_LDIRW_REGISTER_PAIR_IS_IN_THE_ENCODING`) blamed the silicon for what is a choice of encoding.
+  DENSE_INDEX updated. Restart the server for `doc_search`.
+
 - **`ngpc_studio_check` says WHERE, and catches silent mistakes.** New `coherence` step: a start scene or a
   background id that matches nothing (GB Studio and the V3 silently take the first scene / drop it), an image
   missing beside its `.gbsres`, a global variable past 511 — each stops the check with file, cause and fix.

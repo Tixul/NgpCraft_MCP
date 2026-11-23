@@ -154,27 +154,28 @@
    "validation_ref": "Jalon 9 prologue redesign (2026-03-23)"
   },
   {
-   "id": "LDIRW_XIY_XIX_NOT_XDE_XHL",
-   "opcode_pattern": "LDIRW / LDIW",
-   "title": "LDIRW/LDIW on NGPC use XIY (src) and XIX (dst), NOT XDE/XHL",
+   "id": "LDIR_LDIRW_REGISTER_PAIR_IS_IN_THE_ENCODING",
+   "opcode_pattern": "LDI / LDIR / LDIW / LDIRW (83/93 vs 85/95, sub-opcode 10/11)",
+   "title": "Block copies have TWO forms: plain ldirw (93 11) copies XHL->XDE, ldirw (xix+),(xiy+) (95 11) copies XIY->XIX",
    "category": "cpu_abi",
    "severity": "wrong_result",
    "symptoms": [
-    "Block copy writes to random memory",
-    "Source read from wrong address"
+    "Block copy writes to an unexpected address",
+    "Source read from the wrong address"
    ],
    "fixes": [
     {
      "op": "block copy via LDIRW",
-     "replacement": "push XIY → push XHL; pop XIY → push XDE; pop XIX → ldirw → pop XIY"
+     "replacement": "Disassemble the copy and read the prefix byte: 83/93 = (XDE+) <- (XHL+) (asm900's plain `ldir`/`ldirw`), 85/95 = (XIX+) <- (XIY+) (operand form `(xix+),(xiy+)`). Load the pair that matches the encoding; BC = count in both."
     }
    ],
    "notes": [
-    "Spec sheets say XDE/XHL — on silicon it's XIY/XIX. Save and restore XIY.",
-    "ngpc_memcpy_w in template uses this exact pattern."
+    "Low bits of the prefix name the source register (3 = XHL, 5 = XIY); destination is XDE, or XIX with the XIY form.",
+    "The template's ngpc_memcpy_w uses the plain `ldirw` with XDE/XHL and runs on hardware.",
+    "Replaces LDIRW_XIY_XIX_NOT_XDE_XHL (2026-03-25), which claimed the silicon always uses XIY/XIX: that was a confusion between the two encodings, not a silicon quirk."
    ],
    "validated_on_hw": true,
-   "validation_ref": "Jalon 19 (2026-03-25)"
+   "validation_ref": "Template ngpc_memcpy_w on hardware; asm900 encodings; emulator exec_source (2026-11-23)"
   },
   {
    "id": "DA_PREFIX_COUNT_ZERO",

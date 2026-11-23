@@ -28,6 +28,7 @@ addresses hex. Console: Neo Geo Pocket Color, Toshiba TLCS-900/H @ 6.144 MHz, 16
 | Tilemap SCR1 / SCR2 | `0x009000` / `0x009800` | 32x32 cells, 2 bytes/cell |
 | Char / tile RAM | `0x00A000` | 2bpp tiles |
 | Cartridge ROM | `0x200000`–`0x3FFFFF` | 2 MB, FAR access only (near can't reach) |
+| 2nd chip (CS1) | `0x800000`– | 32 Mbit+ carts = 2 chips; file offset = half the file |
 | Flash save (16 Mbit cart) | block 33 (`0x21`) @ `0x1FA000` (CPU `0x3FA000`) | block 34 = system-reserved |
 
 **Save block is per cartridge size** — 4/8/16 Mbit = block `0x09`/`0x11`/`0x21` @
@@ -37,8 +38,8 @@ Wrong block = erasing your own ROM. See `wiki/05_Systems/Storage-and-Saves.md` �
 
 ## Key BIOS RAM variables (`0x6F80+`)
 
-`0x6C58` cartridge type (0/1/2/3 = none/4/8/16 Mbit; `0x6C59` = CS1, empty on retail) ·
-`0x6F82` joypad (active-high) · `0x6F85` shutdown-request flags · `0x6F87` language ·
+`0x6C58` cartridge type (0/1/2/3 = none/4/8/16 Mbit; `0x6C59` = CS1, the 2nd chip of 32 Mbit+ carts) ·
+`0x6F82` joypad (active-high) · `0x6F85` shutdown-request flags · `0x6F87` language (0 = Japanese, 1 = English) ·
 `0x6F91` hardware type (`>=0x10` = Color, else mono NGP).
 
 ## K2GE key registers (`0x80xx`)
@@ -77,8 +78,9 @@ byte for a word register op (`D0..D7` is the WORD MEMORY family; use `D8` word r
 (`0xF8..0xFF`) and the `0xB8..0xBF` gap. (Note: `D8..DF` `ld`/add/adc/sub/sbc/
 and/xor/or/cp AND mul/muls/div/divs r+r (`0x40..0x5F`, e.g. `div WA,BC`=`D9 50`)
 word forms are HW-confirmed working — not broken; mul/div cleared by
-`hw_test_muldiv` 2026-07-06.) `ldirw` on NGPC
-uses XIY(src)/XIX(dst), not XDE/XHL.
+`hw_test_muldiv` 2026-07-06.) `ldirw` without operand
+(`93 11`) copies (XHL+) -> (XDE+); `ldirw (xix+),(xiy+)` (`95 11`) copies (XIY+) -> (XIX+): the
+prefix byte decides. `SCF`/`CCF` exist (0x11/0x12) and keep Z.
 
 ## Input (joypad `0x6F82`, active-high)
 
@@ -156,10 +158,11 @@ in two), return + verify the stub status
 - `wiki/05_Systems/Fixed-Point-Math.md` — fixed-point (8.x), LUTs, binary->BCD, compression.
 - `wiki/05_Systems/Localization.md` — BIOS language detect, bilingual ROM, string tables, system font.
 - `wiki/05_Systems/Debug-Tools.md` — on-device CPU profiler, ring-buffer log, runtime assert.
-- `wiki/05_Systems/Measuring-Performance.md` — measurement method: wait-states first (no-wait emu runs ~3.4x too fast), name the scene, A/B/A, probe traps, measured/rejected techniques, cycles per instruction form from the cartridge, worst-turn profiling, the equivalence gate (RAM compared loop turn by loop turn, by symbol name), stack depth by witness fill, hardware traps invisible on emulator.
+- `wiki/05_Systems/Measuring-Performance.md` — measurement method: wait-states first (no-wait emu runs ~3.4x too fast), name the scene, A/B/A, probe traps, measured/rejected techniques, cycles per instruction form from the cartridge, worst-turn profiling, the equivalence gate (RAM compared loop turn by loop turn, by symbol name), stack depth by witness fill and exactly by write log, ~7 800 instructions/frame from cartridge, hot code in RAM, hardware traps invisible on emulator (VRAM writes, Z80 RAM).
 
 **Pipeline & Patterns**
 - `wiki/06_Pipeline-and-Patterns/Asset-Pipeline.md` — PNG export, compression, runtime loading, tool limits.
+- `wiki/06_Pipeline-and-Patterns/Translating-Commercial-ROMs.md` — translating an existing game: 4 MiB / second chip, the FF end-of-chip zone is the save, save block moves with chip size, follow the script interpreter, reference forms and false pointer sites, jump-out text blocks, VWF, accents, shared tiles, palette per cell, mono+colour, identity build, IPS release.
 - `wiki/06_Pipeline-and-Patterns/Gameplay-Patterns.md` — state machines, pacing, genre patterns (shmup/platformer/puzzle/grid/racing/adventure/roguelike-procgen), imposed proportions vs random draws, difficulty quantiles, ghost car in 8 bytes/track, QR code in 16 tiles, entity management.
 
 ## Keyword router
@@ -175,4 +178,6 @@ PSG/Z80/SFX/music -> Audio · collision/AABB/tile -> Collision · fixed-point/LU
 PNG/tiles/font/asset -> Asset-Pipeline · procgen/dungeon/genre -> Gameplay-Patterns ·
 racer/road/pseudo-3D/horizon/hill/corner/shear/rival -> Pseudo-3D-Road ·
 QR/ghost/time attack/obstacle placement -> Gameplay-Patterns · accents/glyphs -> Localization ·
-pause screen/transition/black frames -> Game-Loop.
+pause screen/transition/black frames -> Game-Loop ·
+translation/romhack/fan translation/IPS/pointer/font hack/VWF -> Translating-Commercial-ROMs ·
+stack overflow/write log/code in RAM/frame budget/Z80 RAM -> Measuring-Performance §4.10-6.5.
