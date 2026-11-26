@@ -3,6 +3,15 @@
 
 ## Unreleased
 
+- **New tool `ngpc_build`: the NgpCraft toolchain (v2) is bundled.** `vendor/ngpcraft_toolchain/` holds the
+  open-source C compiler, assembler and linker for the TLCS-900/H and the `ngpcraft` command line, synchronised
+  from the NgpCraft_Toolchain repository by `scripts/sync_vendor_toolchain.sh <checkout>`. `action='new'` creates
+  a minimal project (a "Hello" screen: cartridge header, interrupt vectors, watchdog, BIOS font, all in
+  `src/main.c`); `action='build'` builds a project from its makefile (`makefile_win` / `makefile_linux` of old
+  templates picked automatically) or, without one, from every `.c` / `.asm` of `src/`; `debug=true` also writes
+  `<ROM>.ngdbg` for the emulator's Source tab (the ROM is identical with or without it). No Toshiba program is
+  needed. Alpha: the C compiler is experimental. `ngpc_compile_homemade` (old v1 pipeline) is now marked legacy.
+
 - **Corpus: translating commercial games, frame budget, exact stack measurement, and four corrections.**
   New page `wiki/06_Pipeline-and-Patterns/Translating-Commercial-ROMs.md` (making room on a second chip, the
   `FF` end-of-chip zone that is really the save, the save block that moves with chip size, following the

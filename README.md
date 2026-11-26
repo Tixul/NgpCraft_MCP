@@ -90,6 +90,7 @@ Any of these prompts should now work:
 | `ngpc_visual_diff` | working | Render two C snippets at frame N + return per-pixel diff PNG (magenta on dimmed grey) |
 | `ngpc_validate_project` | working | Lint every .c file under a directory, aggregated report (per file, per rule) |
 | `ngpc_compile_official` | working (local toolchain) | Build a project via the LOCAL Toshiba toolchain (cc900 + asm900 + tulink + tuconv + s242ngp). Returns produced ROM. The .exe stay on the user's PC — never bundled or redistributed. |
+| `ngpc_build` | working (alpha) | Create (`new`) or build (`build`) a project with the bundled **NgpCraft toolchain** (open-source C compiler + assembler + linker for the TLCS-900/H, `vendor/ngpcraft_toolchain/`): makefile projects (old templates included) or every `.c`/`.asm` of `src/`; `debug` writes the `.ngdbg` for the emulator's Source tab. No Toshiba program needed. ⚠️ The C compiler is experimental: cross-check with `ngpc_compile_official` for a ROM that must ship. |
 | `ngpc_studio_event` | working | **NgpCraft Studio** (GB Studio projects for the NGPC): the exact JSON of any of the 156 GB Studio events — fields, defaults, a valid example, NGPC status (identical / adapted / refused). Use before writing an event by hand |
 | `ngpc_studio_check` | working | **NgpCraft Studio**: one call = lint (GB Studio habits that misbehave on the NGPC, with fix), per-scene budget (tiles of 512, palettes), V3 compile with grouped warnings, ROM build, save slots that fit |
 | `ngpc_studio_run` | working | **NgpCraft Studio**: play the game from any scene on the native core, scripted buttons / teleport / variable writes / power cycle, returns variables BY NAME and screenshots as images. Clean-room HLE BIOS included |
@@ -134,7 +135,8 @@ The `ngpc_emu_*` tools spawn `python vendor/emulator/ngpc_emu.py <cmd> --json` (
 |---|---|
 | the server | **Node 18+** |
 | every `ngpc_emu_*` tool | **Python 3** on PATH |
-| `ngpc_compile_homemade` | working | ⚠️ EXPERIMENTAL AND UNSTABLE — NOT A PRODUCTION COMPILER |
+| `ngpc_build` | **Python 3.11+** on PATH |
+| `ngpc_compile_homemade` | legacy | Old v1 pipeline (t900cc), kept for reference — use `ngpc_build` instead |
 | `ngpc_emu_breakpoint` | working | Per-ROM PC-address breakpoint registry + event-log match |
 | `ngpc_emu_eventlog_profile` | working | Bucket an event-log v1 JSON file by owning symbol via a t900ld .map |
 | `ngpc_emu_map_lookup` | working | Resolve symbols from a t900ld .map file |
@@ -247,6 +249,7 @@ NgpCraft_MCP/
 
 - **The NGPC dev wiki** (`corpus/wiki/`) + a high-density `DENSE_INDEX.md` — the core knowledge, cleaned and engine-agnostic.
 - **Structured knowledge** — `bugs_silicon.json` + `asm_patterns.json`, hand-curated from hardware-validation sessions.
+- **The NgpCraft toolchain** (`vendor/ngpcraft_toolchain/`, synchronised from the NgpCraft_Toolchain repository by `scripts/sync_vendor_toolchain.sh`) — drives `ngpc_build`: C compiler, assembler (asm900 syntax) and linker (also reads the vendor `.rel` / `.lib`), cartridge header and ROM file. Alpha: assembler and linker mature, **C compiler experimental**.
 - **The homemade toolchain** (`vendor/toolchain/`: t900cc / t900as / t900ld / ngpc_romtool) — drives `ngpc_compile_homemade`, no `.exe` dependency.
   ⚠️ **Experimental and unstable — a teaching pipeline, not a compiler to build with.** It is
   there so the stages of a TLCS-900 build can be read and understood; expect mis-compiles and
