@@ -320,6 +320,41 @@ frame (see [Pseudo-3D Road](../03_Graphics/Pseudo-3D-Road.md) §9). Declaring 3 
 measured cadence: **lower the cost of the turn, not the announced number.** Measure VBlanks
 per turn, turn by turn, on every scene ([Measuring Performance](Measuring-Performance.md) §4.7).
 
+### 4.7 Keep the logic at full rate when drawing runs late (catch-up)
+
+When a port must match the original game's speed but some scenes cost more than one frame, split
+**update** from **draw**: run as many logic updates as frames have really elapsed, then draw once.
+The display drops (30, 20 fps...), the game does not slow down. Recipe measured in a port:
+
+* **A debt counter**: frames elapsed since the last update minus one, added at each loop turn,
+  **capped** (cap 4 = at most 3 extra updates per drawn frame). Never run more updates than frames
+  that really elapsed: the port is never faster than the original.
+* **Debt >= 2** (sustained slowness): run the extra updates **before** drawing (a steady 30 fps with
+  the logic at 60). **Debt 1** (an isolated miss): repay it after drawing if time is left, so 60 fps
+  is kept where the scene is light.
+* Only where the original keeps running: not during a pause, a dialogue screen, death or a room
+  change.
+* ⛔ **The discard threshold.** A guard such as `if (late > 3) late = 0;`, meant to ignore a pause or
+  a load, also threw away the lag of **heavy** loops: with a cap of 4, one loop turn = 4 updates +
+  one draw = about 4.8 frames, so `late` reached 4, was reset, and those logic frames were lost
+  without a trace. Raising the threshold from 3 to 5 took the heaviest fight of the game from 0.63 to
+  0.75 updates per frame and another from 0.87 to 0.94 (the original: 0.99); pauses and loads are
+  much longer and are still ignored. **Rule: the discard threshold must be above the longest turn
+  the cap allows (cap + the frames of one draw).**
+* The trade-off, measured on the heaviest fight (average of 4 runs, §2.11 of Measuring
+  Performance):
+
+| threshold / cap | logic updates per frame | frames drawn per second |
+|---|---|---|
+| 3 / 4 | 0.633 | 15.2 |
+| **5 / 4 (kept)** | **0.753** | **12.6** |
+| 7 / 5 | 0.768 | 10.1 |
+
+  Beyond the knee, extra updates only push the drawing further away.
+* **Benches:** frame-by-frame comparisons against the original need the catch-up **off** (a flag
+  the bench writes), or timing changes the path. Speed, on the other hand, must be measured with it
+  **on**: a bench without catch-up does not measure the speed of the game.
+
 ## 5. State Machine Pattern
 
 ### 5.1 Basic enum state machine

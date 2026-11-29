@@ -418,6 +418,16 @@ addition cast **every** operand. ⛔ **A symptom that depends on a VALUE THRESHO
 symptom**: compile a minimal fragment with `-S` before suspecting the logic — it takes a
 minute and settles it.
 
+**A multiply by a power of two is a shift — on eight bits.** With `c` a `u8`, cc900 computes
+`2u * c` as `ld A,C / add A,C / extz WA`, and `4u * c`, `8u * c`, `c << 1` as `sll n,A` then
+`extz`: the widening comes after, the top bits are already lost. `3u * c` compiles to a real
+`mul` and is right. Found in a port as a table read at `base + 2 * index` with an index of
+`0x80`: `2 * 0x80` = 0 on eight bits, the wrong record was read and a whole scene lost its
+actors. **Audit the whole project:** `cc900 -S` every source, search the output for `sll n,R8`
+or `add R8,R8` followed by `extz`, and read each hit (about 110 functions, 43 lines widened with a
+`(u16)` cast in one port: every index read from data or RAM; small bounded indexes and intended
+`(u8)(...)` results left alone).
+
 ### 8.1c An `int` constant expression is 16 bits
 
 ```c
@@ -744,6 +754,16 @@ makefile, the build may carry on with a stale or partial object.
 
 * Check cc900's exit code in the build (and that the generated `.asm` ends normally).
 * The fix that worked: move the new code into **a separate function**.
+
+### 8.5g Locals declared in a nested block widen the frame of the whole function
+
+cc900 allocates **one** frame per function: a local declared inside an inner `{ }` costs its bytes
+on **every** path through the function, the deepest one included. In a port whose deepest stack path
+ran through the script dispatcher, the per-command work that needed locals was moved into separate
+`static` functions instead of blocks, and inlining one small call removed a call level (+14 bytes
+of stack margin on the deepest path). **Rule:** in a deep or hot function, no block locals; move
+that work into a separate function called only where it is needed, then re-measure the stack
+(Measuring Performance §5.5).
 
 ### 8.6 Full Pitfall Table
 

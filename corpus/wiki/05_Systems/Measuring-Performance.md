@@ -162,6 +162,19 @@ differ by a few missed frames for reasons unrelated to the change. To attribute 
 - Measure the **whole** duration of the scene. One scene measured ~3 % missed frames over 150 updates
   and ~60 % over 30 seconds, once its reinforcements had arrived.
 
+### 2.11 A path that depends on timing cannot compare two builds
+
+In a fight, the smallest timing change alters the run (enemy positions, projectiles, who hits
+whom). One build measured **0.678** updates per frame against **0.603** with no real gain at all.
+
+* Average **several runs with the input pattern shifted** (0 / 13 / 27 / 41 frames), skip the start
+  (the first ~600 frames), and compare the averages.
+* To compare two versions of the same code, prefer an A/B on the **same binary** (§2.9).
+* Read the numbers **per slice** (every 100 frames): a summary over "frame 600 to the end" mixed a
+  cutscene waiting for a button with the fight itself and reported 0.58 where the fight ran at 0.92.
+* Count the game's **own update counter** per frame. The number of passes through the VBlank wait
+  seen by a profiler is not the cadence.
+
 ---
 
 ## 3. Writing emulator probes
@@ -346,6 +359,9 @@ Kept here because "we tried that" is worth as much as "that worked":
 | drawing only every other frame | the separately halvable parts totalled 1.7 % |
 | flicker-multiplexing player shots | **+1.4 %** |
 | shadow OAM buffer | slower, and never again |
+| a mask table instead of `1 << (k & 7)` | **slower**: the compiler ran out of registers, kept the table address on the stack and reloaded it at every access |
+| hand-written assembly for a C bit-search that already ran from RAM | exact (13 473 results compared) but **slower** (45 900 vs 33 200 cycles per call): counters kept in a memory frame and a subroutine per bit test cost more than the masks saved |
+| a bytecode interpreter copied to RAM | **+1.5 %** only: its cost was reading the script BYTES from the cartridge, not its own code |
 
 **A 1.3 % gain is not worth one unexplained behaviour change.** If a regression run
 shifts by 12 VBlanks and you cannot say why, the change is not ready.
@@ -471,10 +487,46 @@ calling, and fall back to the ROM copy otherwise. It costs no stack byte.
 4. **Copy only self-contained computation that carries the cost itself.** A small loop that
    calls functions left in ROM gains nothing (measured, and reverted).
 
+5. **A copy limited by its buffer fails silently when the code grows.** A routine went from 816 to
+   851 bytes for an 832-byte buffer: the copy was refused, the ROM version ran, and the cost went
+   from ~9 000 to **17 700** cycles per frame. After every build, read the size from the map (label
+   of the routine to the label after it) and fail the build above the limit.
+6. **The switch must be free.** Testing a RAM pointer read from the cartridge at every call (~70
+   cycles) was enough to push a frame-exact update past the end of its frame (a timing-sensitive
+   bench regressed). Cheaper: a 4-byte `jp` stub placed in RAM and rewritten when the copy is
+   installed or removed: no test at all.
+7. **Check where a profiler's names come from.** A profiler that names RAM code by matching its bytes
+   can credit the wrong routine when old copies remain in the buffer: read the memory.
+
 ⚠️ In the same port, three "obvious" C micro-optimisations were measured **slower**: mask
 tables declared far (`NGP_FAR`, far reads), 32-bit shifts, and a local bitmap cleared every
 frame. And the frame rate moved in steps (60 / 30): a tiny change can tip a scene over. Measure
 each change on the scene that is at the limit.
+
+### 4.12 A cache key that mixes a slow and a fast field never hits
+
+A timer display cached its 9 converted tiles under a key made of the seconds **and** two animation
+bits: every animation step changed the key and all 9 tiles were converted again. Key = the seconds
+only, the 2 animated tiles redrawn on their own: **13 700 -> 4 200 cycles per frame**.
+
+The reverse case: a "nothing moved since last frame" signature that **always misses** in some scenes
+(a large moving enemy, a scrolling room) costs its full price for nothing (~2 000 cycles per drawn
+frame there): skip it in those scenes. **Check a cache's hit rate in each kind of scene.**
+
+### 4.13 Cheap rejections that paid off in a port
+
+* **Test the rarer condition first.** A sprite piece is rejected when none of its 1-2 tile rows
+  contains a flagged cell, before any X computation.
+* **Skip a zero byte of a bitset at once.** Elements with a "destroyed" bit: when the byte is 0,
+  skip 8 elements (`k |= 7`) instead of 8 variable shifts.
+* **Bound what can hit.** Probes that can only return non-zero inside the bounding box of live
+  bullets: elements whose probed cells are all outside the box are skipped (empty box = no bullet =
+  nothing to probe).
+* **Walk with a pointer where the index needs a multiply.** A table walked with `k * 3` -> pointer
+  `+= 3`; a `[9][26][5]` word table re-indexed at each step -> pointer `+= 5`: **8 074 -> 5 388
+  cycles per call**, and two rooms from 0.94 to 0.99 updates per frame.
+* **Prove each rejection** with a temporary counter: how many skipped elements would have produced
+  a non-zero result? It must be 0 (one check: 6 024 skips, 0). Remove the counter afterwards.
 
 ## 5. Regression: prove behaviour did not change
 
