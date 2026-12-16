@@ -32,8 +32,8 @@
 namespace ngpc {
 
 /* shared with mem_family.cpp -- same datasheet-sourced flag rules */
-uint8_t alu_add_flags(uint8_t sz, uint64_t l, uint64_t r, uint32_t res);
-uint8_t alu_sub_flags(uint8_t sz, uint64_t l, uint64_t r, uint32_t res);
+uint8_t alu_add_flags(uint8_t sz, uint64_t l, uint64_t r, uint32_t res, uint32_t cin = 0);
+uint8_t alu_sub_flags(uint8_t sz, uint64_t l, uint64_t r, uint32_t res, uint32_t cin = 0);
 uint8_t alu_logic_flags(uint8_t sz, uint32_t res, bool is_and);
 bool    alu_even_parity(uint32_t v, uint8_t bits);
 
@@ -140,6 +140,7 @@ void wr_rcode(ngpc_cpu_t& c, uint8_t code, uint8_t sz, uint32_t val) {
 }
 
 void store(Machine& m, ngpc_record_t* rec, uint32_t addr, uint32_t value, uint8_t size);
+void record_read(ngpc_record_t* rec, uint32_t addr, uint32_t value, uint8_t sz);   // mem_family.cpp
 bool eval_cc(const ngpc_cpu_t& c, unsigned cc);
 
 /* Rotate / shift. Toshiba group (8): S and Z from the result, H = 0, V = PARITY,
@@ -235,7 +236,7 @@ bool exec_reg_family(Machine& m, ngpc_record_t* rec, uint8_t op, uint32_t pc,
             }
             case 0x2: {  // 0x90..0x97  ADC R, r
                 const uint32_t res = uint32_t((uint64_t(Rv) + rv + carry) & mask);
-                c.flags = alu_add_flags(sz, Rv, uint64_t(rv) + carry, res); wr_reg(c, R, sz, res);
+                c.flags = alu_add_flags(sz, Rv, rv, res, carry); wr_reg(c, R, sz, res);
                 out_len = L(2); out_cycles = 2; return true;
             }
             case 0x3: {  // 0x98..0x9F  LD r, R
@@ -253,7 +254,7 @@ bool exec_reg_family(Machine& m, ngpc_record_t* rec, uint8_t op, uint32_t pc,
             }
             case 0x6: {  // 0xB0..0xB7  SBC R, r
                 const uint32_t res = uint32_t((uint64_t(Rv) - rv - carry) & mask);
-                c.flags = alu_sub_flags(sz, Rv, uint64_t(rv) + carry, res); wr_reg(c, R, sz, res);
+                c.flags = alu_sub_flags(sz, Rv, rv, res, carry); wr_reg(c, R, sz, res);
                 out_len = L(2); out_cycles = 2; return true;
             }
             case 0x7: {  // 0xB8..0xBF  EX R, r   — state 3. 3. -, byte and word only.
@@ -273,9 +274,9 @@ bool exec_reg_family(Machine& m, ngpc_record_t* rec, uint8_t op, uint32_t pc,
                 uint32_t res = 0; bool write = true;
                 switch (kind) {
                     case 0: res = uint32_t((uint64_t(rv) + imm) & mask);          c.flags = alu_add_flags(sz, rv, imm, res); break;
-                    case 1: res = uint32_t((uint64_t(rv) + imm + carry) & mask);  c.flags = alu_add_flags(sz, rv, uint64_t(imm) + carry, res); break;
+                    case 1: res = uint32_t((uint64_t(rv) + imm + carry) & mask);  c.flags = alu_add_flags(sz, rv, imm, res, carry); break;
                     case 2: res = uint32_t((uint64_t(rv) - imm) & mask);          c.flags = alu_sub_flags(sz, rv, imm, res); break;
-                    case 3: res = uint32_t((uint64_t(rv) - imm - carry) & mask);  c.flags = alu_sub_flags(sz, rv, uint64_t(imm) + carry, res); break;
+                    case 3: res = uint32_t((uint64_t(rv) - imm - carry) & mask);  c.flags = alu_sub_flags(sz, rv, imm, res, carry); break;
                     case 4: res = (rv & imm) & mask;  c.flags = alu_logic_flags(sz, res, true);  break;
                     case 5: res = (rv ^ imm) & mask;  c.flags = alu_logic_flags(sz, res, false); break;
                     case 6: res = (rv | imm) & mask;  c.flags = alu_logic_flags(sz, res, false); break;
@@ -293,6 +294,7 @@ bool exec_reg_family(Machine& m, ngpc_record_t* rec, uint8_t op, uint32_t pc,
                 out_len = L(2); out_cycles = 2; return true;
             }
             case 0xB: {  // 0xD8..0xDF  CP r, #3
+                if (sz == 2) return false;   // no long form (CPU-515, 2026-12-15)
                 const uint32_t res = uint32_t((uint64_t(rv) - R) & mask);
                 c.flags = alu_sub_flags(sz, rv, R, res);
                 out_len = L(2); out_cycles = 2; return true;
@@ -333,6 +335,11 @@ bool exec_reg_family(Machine& m, ngpc_record_t* rec, uint8_t op, uint32_t pc,
      * Cycles: 3, except TSET which is 4. Toshiba: BIT and TSET write
      * Z = inverted bit, H = 1, N = 0; RES / SET / CHG touch no flags at all. */
     if (sub >= 0x30 && sub <= 0x34) {
+        /* ⛔ 2026-12-15 (CPU-627, conformite/): NO long-word form -- the Toshiba
+         * table strikes the column out (900/L1 catalogue p164: "BW-"). E9 31 03 used
+         * to set bit 3 of XBC; an encoding that does not exist is refused, as the
+         * neighbours LDCF..STCF, CPL, MUL and MINC already do. */
+        if (sz == 2) return false;
         /* The bit number is a 4-BIT field (`#4`), whatever the operand size --
          * so it is masked to 0..15 even for a 32-bit register. */
         const unsigned bit = m.read8(pc + so + 1) & 0x0Fu;
@@ -456,7 +463,12 @@ bool exec_reg_family(Machine& m, ngpc_record_t* rec, uint8_t op, uint32_t pc,
                           : packed;
                 c.flags = uint8_t(c.flags | RF_V);
                 out_cycles = is_signed ? (sz == 0 ? 18 : 26) : (sz == 0 ? 15 : 23);
-                out_len = L(uint8_t(so + 1 + (sz == 0 ? 1 : sz == 1 ? 2 : 4)));
+                /* L(2) + immediate, like the non-zero path below. This used to be
+                 * `L(so + 1 + nb)`: `so` already counts the escape byte and L() adds
+                 * it again, so `div IX,0` (c7 f0 0a 00) advanced PC by 5, not 4, and
+                 * the next instruction was decoded one byte late. Short forms were
+                 * right (so = 1). Opspace sweep, 2026-11-28. */
+                out_len = uint8_t(L(2) + nb);
                 return true;
             }
             uint32_t q, rem;
@@ -464,9 +476,32 @@ bool exec_reg_family(Machine& m, ngpc_record_t* rec, uint8_t op, uint32_t pc,
                 const int32_t n = (sz == 0) ? int32_t(int16_t(uint16_t(wide))) : int32_t(wide);
                 const int32_t d = (sz == 0) ? int32_t(int8_t(uint8_t(imm)))
                                             : int32_t(int16_t(uint16_t(imm)));
-                q = uint32_t(n / d); rem = uint32_t(n % d);
+                /* 64-bit ON PURPOSE (CPU-605, conformite/, 2026-12-15): in 32 bits
+                 * 80000000H / -1 is undefined behaviour in C++ and a hardware trap on
+                 * x86 -- `divs xwa,bc` with XWA=80000000H, BC=FFFFH killed the whole
+                 * emulator. Toshiba: quotient overflow, V = 1, the program runs on.
+                 * In 64 bits the quotient is +2^31, the signed test below flags it,
+                 * and the packed halves match the Python core (quotient 0000, rest 0). */
+                const int64_t q64 = int64_t(n) / int64_t(d);
+                q = uint32_t(q64); rem = uint32_t(int64_t(n) - q64 * int64_t(d));
+                const int64_t qlo = (sz == 0) ? -128 : -32768, qhi = (sz == 0) ? 127 : 32767;
+                if (q64 < qlo || q64 > qhi) {
+                    /* OVERFLOW: the silicon's datapath (console 2026-12-16, see
+                     * silicon_sdiv). Bit `half` set in q keeps the test below raising V. */
+                    const uint32_t p = silicon_sdiv(uint32_t(n), uint32_t(d), half);
+                    q = (p & hmask) | (hmask + 1u);
+                    rem = p >> half;
+                }
             } else {
                 q = wide / imm; rem = wide % imm;
+                if ((wide >> half) >= imm) {
+                    /* OVERFLOW: the silicon's datapath, not the truncated quotient
+                     * (console 2026-12-16, see silicon_udiv). Bit `half` stays set
+                     * in q so the overflow test below still raises V. */
+                    const uint32_t p = silicon_udiv(wide, imm, half);
+                    q = (p & hmask) | (hmask + 1u);
+                    rem = p >> half;
+                }
             }
             /* THE OVERFLOW TEST IS SIGNED FOR DIVS. Toshiba: V = 1 when "the
              * quotient exceeds the numerals which can be expressed in bits of
@@ -692,6 +727,37 @@ bool exec_reg_family(Machine& m, ngpc_record_t* rec, uint8_t op, uint32_t pc,
         return false;   // unreachable: every sub in range is handled above
     }
 
+    /* --- MULA rr : multiply and accumulate ------------------------------------
+     * `D8 + r : 19`, 2 bytes, state 19. Toshiba: rr <- rr + (XDE) x (XHL), then
+     * XHL <- XHL - 2. Both memory operands are SIGNED 16-bit words, rr is the
+     * 32-bit register r. Flags: S Z from the result, V = signed 32-bit overflow,
+     * H N C unchanged. If rr is XHL, the decrement applies to the new sum (the
+     * datasheet's order). Ported from the reference (`_try_execute_prefixed_mula`),
+     * which runs only this short form: the escape form `D7 rcode 19` is refused on
+     * both sides until it is settled. Opspace sweep, 2026-11-28. */
+    if (sub == 0x19 && !escape && sz == 1) {
+        auto rd_w16 = [&](uint32_t a) -> int32_t {
+            a &= kAddrMask;
+            m.charge_data_access(a);
+            const uint32_t v = uint32_t(m.read8(a)) | (uint32_t(m.read8(a + 1)) << 8);
+            record_read(rec, a, v, 1);
+            return int32_t(int16_t(uint16_t(v)));
+        };
+        const int32_t left  = rd_w16(c.regs[NGPC_XDE]);
+        const int32_t right = rd_w16(c.regs[NGPC_XHL]);
+        const int64_t sum = int64_t(int32_t(c.regs[r])) + int64_t(left) * int64_t(right);
+        const uint32_t res = uint32_t(uint64_t(sum) & 0xFFFFFFFFu);
+        c.regs[r] = res;
+        c.regs[NGPC_XHL] -= 2;
+        uint8_t f = uint8_t(c.flags & ~(RF_S | RF_Z | RF_V));
+        if (res & 0x80000000u) f |= RF_S;
+        if (res == 0) f |= RF_Z;
+        if (sum != int64_t(int32_t(res))) f |= RF_V;
+        c.flags = f;
+        out_len = 2; out_cycles = 19;
+        return true;
+    }
+
     /* --- MINC / MDEC : modulo increment / decrement ---------------------------
      * Toshiba list (4). WORD ONLY. The immediate carried in the instruction is
      * NOT the modulus: it is `modulus - step`. Length 4, no flags.
@@ -712,7 +778,15 @@ bool exec_reg_family(Machine& m, ngpc_record_t* rec, uint8_t op, uint32_t pc,
         const uint32_t enc = uint32_t(m.read8(pc + L(2))) |
                              (uint32_t(m.read8(pc + L(3))) << 8);      // # - step
         const uint32_t modulus = enc + step;
-        if (modulus == 0 || (modulus & (modulus - 1)) != 0) return false;   // "# = 2**n"
+        /* "# = 2**n" with 1/2/3 <= n <= 15 for step 1/2/4: so a power of two from
+         * 2*step to 0x8000. Anything else is UNDEFINED on silicon -- stop and say
+         * so, as the reference does (status silicon-undefined). This used to
+         * return false (reported as "not ported") and accepted # = 1 and
+         * # = 0x10000, which the reference refuses. Opspace sweep, 2026-11-28. */
+        if (modulus < 2 * step || modulus > 0x8000u || (modulus & (modulus - 1)) != 0) {
+            m.pending_status = NGPC_SILICON_UNDEFINED;
+            return true;
+        }
 
         const uint32_t v = rv & 0xFFFFu;
         uint32_t res;
@@ -802,9 +876,32 @@ bool exec_reg_family(Machine& m, ngpc_record_t* rec, uint8_t op, uint32_t pc,
                 const int32_t n = (sz == 0) ? int32_t(int16_t(uint16_t(wide))) : int32_t(wide);
                 const int32_t d = (sz == 0) ? int32_t(int8_t(uint8_t(src)))
                                             : int32_t(int16_t(uint16_t(src)));
-                q = uint32_t(n / d); rem = uint32_t(n % d);
+                /* 64-bit ON PURPOSE (CPU-605, conformite/, 2026-12-15): in 32 bits
+                 * 80000000H / -1 is undefined behaviour in C++ and a hardware trap on
+                 * x86 -- `divs xwa,bc` with XWA=80000000H, BC=FFFFH killed the whole
+                 * emulator. Toshiba: quotient overflow, V = 1, the program runs on.
+                 * In 64 bits the quotient is +2^31, the signed test below flags it,
+                 * and the packed halves match the Python core (quotient 0000, rest 0). */
+                const int64_t q64 = int64_t(n) / int64_t(d);
+                q = uint32_t(q64); rem = uint32_t(int64_t(n) - q64 * int64_t(d));
+                const int64_t qlo = (sz == 0) ? -128 : -32768, qhi = (sz == 0) ? 127 : 32767;
+                if (q64 < qlo || q64 > qhi) {
+                    /* OVERFLOW: the silicon's datapath (console 2026-12-16, see
+                     * silicon_sdiv). Bit `half` set in q keeps the test below raising V. */
+                    const uint32_t p = silicon_sdiv(uint32_t(n), uint32_t(d), half);
+                    q = (p & hmask) | (hmask + 1u);
+                    rem = p >> half;
+                }
             } else {
                 q = wide / src; rem = wide % src;
+                if ((wide >> half) >= src) {
+                    /* OVERFLOW: the silicon's datapath, not the truncated quotient
+                     * (console 2026-12-16, see silicon_udiv). Bit `half` stays set
+                     * in q so the overflow test below still raises V. */
+                    const uint32_t p = silicon_udiv(wide, src, half);
+                    q = (p & hmask) | (hmask + 1u);
+                    rem = p >> half;
+                }
             }
             /* THE OVERFLOW TEST IS SIGNED FOR DIVS. Toshiba: V = 1 when "the
              * quotient exceeds the numerals which can be expressed in bits of
@@ -861,8 +958,9 @@ bool exec_reg_family(Machine& m, ngpc_record_t* rec, uint8_t op, uint32_t pc,
             /* ⛔ DEJA EN CYCLES -- voir Machine::cycles_already_measured. Ces quatre
              * nombres sortent de `cpu_calib_v2` sur silicium, pas d'une table d'etats,
              * donc le modele ne doit PAS les doubler. */
-            m.cycles_already_measured = true;
-            out_cycles = uint16_t(is_signed ? (sz == 0 ? 39 : 64)
+            m.cycles_already_measured = !m.muldiv_catalogue;
+            if (m.muldiv_catalogue) out_cycles = uint16_t(is_signed ? (sz == 0 ? 18 : 26) : (sz == 0 ? 15 : 23));
+            else out_cycles = uint16_t(is_signed ? (sz == 0 ? 39 : 64)
                                             : (sz == 0 ? (m.div_byte_cycles ? m.div_byte_cycles : 32u)
                                                        : (m.div_word_cycles ? m.div_word_cycles : 58u)));
             /* ⚡ 56 -> 58 (ROM v20 page 2, tir silicium du 30/08), et deux sources
@@ -904,7 +1002,8 @@ bool exec_reg_family(Machine& m, ngpc_record_t* rec, uint8_t op, uint32_t pc,
              * `div` juste au-dessus : mesuree avec le modele de file, elle ne vaut pas
              * sans lui. Meme histoire, et mesuree avec le
              * modele de file arme -- voir la note de `div` juste au-dessus. */
-            out_cycles = uint16_t(is_signed ? (sz == 0 ? 10 : 16)
+            if (m.muldiv_catalogue) out_cycles = uint16_t(is_signed ? (sz == 0 ? 9 : 12) : (sz == 0 ? 11 : 14));
+            else out_cycles = uint16_t(is_signed ? (sz == 0 ? 10 : 16)
                                             : (sz == 0 ? (m.mul_byte_states ? m.mul_byte_states : 12u)
                                                        : (m.mul_word_states ? m.mul_word_states : 19u)));
         }
@@ -1014,13 +1113,14 @@ bool exec_reg_family(Machine& m, ngpc_record_t* rec, uint8_t op, uint32_t pc,
          *   0x00..0x1C  DMAS0..3 / DMAD0..3  -> LONG
          *   0x20/24/28/2C  DMAC0..3          -> WORD
          *   0x22/26/2A/2E  DMAM0..3          -> BYTE
-         *   0x30           INTNEST           -> WORD
+         *   0x3C           INTNEST           -> WORD   (CPU-914: 3CH, not 30H --
+         *                  asm900 `ldc wa,INTNEST` = D8 2F 3C ; catalogue 900/L1 p46)
          * So `ldc XWA, DMAC0` moves 16 bits and LEAVES THE HIGH HALF OF XWA
          * ALONE, even though the opcode carries the long prefix. Sizing it by
          * `zz` instead silently zeroes the top half of the destination. */
         uint8_t csz;
         if (cr <= 0x1F)                       csz = 2;   // DMAS / DMAD
-        else if (cr == 0x30)                  csz = 1;   // INTNEST
+        else if (cr == 0x3C)                  csz = 1;   // INTNEST
         else if ((cr & 0x03) == 0x02)         csz = 0;   // DMAM (0x22/26/2A/2E)
         else                                  csz = 1;   // DMAC (0x20/24/28/2C)
 
@@ -1064,12 +1164,8 @@ bool exec_reg_family(Machine& m, ngpc_record_t* rec, uint8_t op, uint32_t pc,
      * test, and V is what we set. (An open hardware question, and a cheap one for
      * the calibration ROM to answer: run BS1F on 0 and print A.)
      *
-     * ⚠️ CYCLES ARE NOT SOURCED -- THE ONE REMAINING HOLE IN THIS FILE. The Toshiba
-     * instruction lists in `doc t_900` give no figure for BS1F/BS1B, so 4 is a
-     * PLACEHOLDER with nothing behind it. Do not treat it as measured. Two ways out,
-     * either of which retires this note: a Toshiba list that covers them, or a
-     * calibration ROM that times a BS1F loop against the raster on real silicon --
-     * the same method that settled the cart fetch wait-state. */
+     * STATES: 3, from the 900/L1 catalogue's list (TIMING-703, 2026-12-15). The 4 we
+     * had was a placeholder: the plain-900 lists in `doc t_900` have no BS1 at all. */
     if (sub == 0x0E || sub == 0x0F) {
         if (sz != 1) return false;                   // "× ż ×" -- word only
         const uint16_t src = uint16_t(rv);
@@ -1082,7 +1178,7 @@ bool exec_reg_family(Machine& m, ngpc_record_t* rec, uint8_t op, uint32_t pc,
             c.regs[NGPC_XWA] = (c.regs[NGPC_XWA] & ~0xFFu) | uint32_t(bit);      // A = XWA's low byte
             c.flags = uint8_t(c.flags & ~RF_V);
         }
-        out_len = L(2); out_cycles = 4;
+        out_len = L(2); out_cycles = 3;
         return true;
     }
 

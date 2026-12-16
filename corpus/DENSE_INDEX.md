@@ -55,14 +55,23 @@ Color index 0 is forced transparent on BG planes → **use index 2** for opaque 
 
 6.144 MHz · ~102,400 cycles/frame @ 60 Hz · 152 visible scanlines + ~47 VBlank (~199) ·
 HBlank ~30 cycles (ISR must be <=1-2 register writes) · VBlank ~24,200 cycles.
-**Watchdog:** write `0x4E` (NOP opcode) to the watchdog reg every frame and inside any
-loop > ~8000 iterations, or the console resets. IRQ entry ~80 cycles → a per-scanline
+**Watchdog:** write `0x4E` to WDCR (`0x6F`) every frame and inside any long loop. Timeout
+~0.68 s (2²²/fc with the BIOS setting `WDMOD = F0H`, measured 0.675 s); on expiry the BIOS
+**switches the console off** (no reset). IRQ entry ~80 cycles → a per-scanline
 raster split (152 IRQ/frame) burns ~12% CPU (emulators often hide this).
+
+**Measured on a console (TLCS900-Reference §38):** interrupt frame = SR at `(XSP)`, PC at
+`(XSP+2)` · F bits 5/3 read 0 · MUL/DIV/CPIR = 900/L1 states × 2 exactly; extension-register
+prefix +1 state · BIOS `BEXCS = 02H` = 0 wait; odd word / long = extra bus cycles (+4 cycles)
+· write-only I/O regs read `FFH`; never read-modify-write `0x70-0x7A` · micro-DMA blocked under
+`DI` (request kept) and a micro-DMA request ENDS a `halt` · VBlank IRQ follows the window
+(`WIN_Y + WIN_H`) · serial TX single buffer, `INTTX0` ≈ end of the stop bit · dummy opcodes
+`01H`/`04H` → undefined-instruction IRQ → BIOS powers off · BIOS hands over `0x6F83 = 40H`.
 
 ## CPU / ABI (TLCS-900/H, cc900)
 
 Return: `u8`->`L`, `u16`->`HL`, `u32`->`XHL`. cc900 args on stack (arg0 @ `XSP+4`).
-Caller-saved `XWA/XBC/XDE/XHL`; callee-saved `XIX/XIY`. All ROM pointers must be FAR
+Caller-saved `XWA/XBC/XDE/XHL/XIX/XIY`; callee-saved **`XIZ`** only (cc900, checked on 25 functions). All ROM pointers must be FAR
 (`NGP_FAR`/`__far`). C89 only: no float/double, no `long long`, decls at block start.
 Memory-form ALU family `0x80|zz|mem` (compact compound-assign; see TLCS-900/H Reference).
 `C7`/`D7`/`E7` = extended-register escapes (byte/word/long) + an 8-bit register code:
@@ -74,8 +83,9 @@ indeterminate result on the console, usually the "right" answer on emulators (Bu
 **Codegen must avoid** — toolchain mis-encode (NOT silicon): emitting a `D0`-prefix
 byte for a word register op (`D0..D7` is the WORD MEMORY family; use `D8` word reg-direct
 / `E8` long). **Silicon-broken:** `adc W,B` with W>0; `CB` C-source arith/logic ALU (`add A,C`=`CB 81`; NOT byte mul/div `CB 40..5F`, HW-safe 2026-07-08);
-`link XIY,N` with N>=5; `srl A,XDE` with A=0 (zeroes XDE); `D8..DF` shift-by-A
-(`0xF8..0xFF`) and the `0xB8..0xBF` gap. (Note: `D8..DF` `ld`/add/adc/sub/sbc/
+`srl A,XDE` with A=0 (zeroes XDE). NOT silicon bugs (2026-12-15): `link XIY,+N`
+(a positive frame folds onto the saved XIY, Toshiba semantics, HW-confirmed: use `link XIY,-N`);
+`D8..DF` `0xB8..0xBF` is `EX R,r`, not a gap. (Note: `D8..DF` `ld`/add/adc/sub/sbc/
 and/xor/or/cp AND mul/muls/div/divs r+r (`0x40..0x5F`, e.g. `div WA,BC`=`D9 50`)
 word forms are HW-confirmed working — not broken; mul/div cleared by
 `hw_test_muldiv` 2026-07-06.) `ldirw` without operand
@@ -132,7 +142,7 @@ in two), return + verify the stub status
 - `wiki/01_Hardware/BIOS.md` — BIOS `SWI` calls, vectors, register bank 3, system library functions.
 
 **CPU & Toolchain**
-- `wiki/02_CPU-and-Toolchain/TLCS900-Reference.md` — registers, ABI, types, memory model, opcode encoding, mem-form ALU table, branch-free idioms.
+- `wiki/02_CPU-and-Toolchain/TLCS900-Reference.md` — registers, ABI, types, memory model, opcode encoding, mem-form ALU table, branch-free idioms, instruction costs (§37), hardware-measured CPU/interrupt/bus facts (§38).
 - `wiki/02_CPU-and-Toolchain/Assembly.md` — asm syntax, gotchas, LDIRW patterns, calling convention.
 - `wiki/02_CPU-and-Toolchain/Build-Toolchain.md` — C89 rules, far pointers, volatile, ISR, inline asm, ABI, known bugs, CC900 pipeline + TAC IR + C9H helpers.
 

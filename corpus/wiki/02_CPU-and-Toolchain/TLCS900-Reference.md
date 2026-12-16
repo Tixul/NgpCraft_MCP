@@ -22,6 +22,8 @@ W A  B C  D E  H L
 ```
 SF  ZF  VF  HF  CF   (Sign, Zero, oVerflow, Half-carry, Carry)
 ```
+F bit layout (bit 7 → 0): `S Z 0 H 0 V N C`. Bits 5 and 3 always read 0, whatever was
+written (measured, §38.2).
 ### Reserved registers
 ```
 XIX   -> PIC (position-independent code)
@@ -218,12 +220,18 @@ f_area    -> RAM  0x004000+    align 2,2  (BSS, never in ROM)
 ## 8. Watchdog
 
 ```
-Address  : 0x6F  (SYSCR1)
-Value    : write 0x4E to clear
-Timeout  : ~100 ms
-Asm      : ldb (0x6f), 0x4e
-C        : *(volatile unsigned char*)0x6F = 0x4E;
+Registers : WDMOD 0x6E (mode — leave it alone), WDCR 0x6F (clear)
+Clear     : write 0x4E to 0x6F
+Timeout   : 2^22 / fc = 0.68 s with the BIOS setting (WDMOD = F0H, WDTP = 11);
+            measured on a console: 0.675 s (~8 050 raster lines)
+Expiry    : the BIOS watchdog handler SWITCHES THE CONSOLE OFF (no reset, no reboot)
+Asm       : ldb (0x6f), 0x4e
+C         : *(volatile unsigned char*)0x6F = 0x4E;
 ```
+
+Clear it every frame from the VBlank ISR and inside any loop that can run for a large
+fraction of a second. Older notes in this wiki gave "~100 ms" and "resets the console":
+both were wrong — the margin is ~0.68 s and the result is a power-off.
 
 ---
 
@@ -1065,6 +1073,9 @@ DMAM0-3    DMA mode, channel 0-3 (transfer size, direction)
 INTNEST    Current interrupt nesting level
 ```
 
+`INTNEST` is control-register code `3CH` (`ldc wa,3CH` = `D8 2F 3C`). Its power-on value
+is undefined and the BIOS never sets it: do not rely on its absolute value (§38.8).
+
 ---
 
 ## 30. Status Register (SR) — Detailed Bits
@@ -1091,6 +1102,9 @@ unsigned int __SF, __ZF, __VF, __CF;   // individual flags
 ```
 
 ASM access: read/write via `PUSH SR` / `POP SR` or `EX F,F'`.
+
+On an interrupt the CPU pushes PC then SR: **SR is at `(XSP)`, the 32-bit PC at `(XSP+2)`**
+(measured, §38.1).
 
 ---
 
@@ -1615,23 +1629,143 @@ flash, and that bus is slow:
 - **every instruction byte costs ~3 extra cycles** on fetch (`cart_wait=3`,
   silicon-confirmed) — so a shorter encoding is directly faster, which is why some
   size-vs-speed trades reverse on this machine;
-- **`MUL`/`DIV` cost more on silicon than the datasheet says.** A calibration ROM run on
+- **whole loops cost more than the sum of their instructions.** A calibration ROM run on
   real hardware (batches completed per second — higher = cheaper per op) measured
-  `BASE 682 · SHIFT 538 · ADD 578 · MUL 444 · DIV 265`. Fetch-bound ops (BASE/SHIFT/ADD)
-  came out ~3.4x slower than a no-wait emulator, but MUL/DIV came out slower still than a
-  pure fetch-wait predicts — meaning the datasheet under-states their execution cost;
-- **`LDIR` likewise:** the datasheet's `7n+1` leaves a heavy per-frame block copy
-  measurably too cheap; **14 cycles/byte** reproduces the silicon frame rate of the games
-  that stress it.
+  `BASE 682 · SHIFT 538 · ADD 578 · MUL 444 · DIV 265`: fetch from the cartridge, queue
+  refills after every taken branch and wait states all come on top of the states. ⚠️ This
+  was first read as "the datasheet under-states MUL/DIV"; measured in isolation it does
+  not — `MUL`/`DIV`/`MULS`/`DIVS` cost **exactly** the 900/L1 states × 2 (§38.5);
+- **`LDIR`:** **14 cycles/byte** reproduces the silicon frame rate of the games that stress
+  it — which is the datasheet's 7 states per byte, counted in clocks (a state is two).
 
-**So: the datasheet is a floor, not the cost.** Quoting §37.1 as if it were the price of a
-multiply on this machine is the specific mistake this section exists to prevent.
+**So: the table is the exact execution cost in states, not the price of a loop.** Double it,
+then add the fetch (cartridge or RAM, see §38.6) before quoting §37.1 as the price of a
+multiply in a real loop.
 
 Use this table to answer *what is expensive*; use a wait-state-calibrated measurement to
 answer *what a change will cost*. See
 [Gameplay Patterns §3](../06_Pipeline-and-Patterns/Gameplay-Patterns.md) for the
 calibration and [Measuring Performance](../05_Systems/Measuring-Performance.md) for the
 method.
+
+---
+
+## 38. Measured on Hardware — CPU, Interrupts and Bus
+
+Everything below was measured on a retail console with dedicated test ROMs (repeated
+passes, identical results). Where it disagrees with an older line of this wiki or with an
+emulator, **this section wins**.
+
+### 38.1 Interrupt stack frame — SR on top, PC above it
+
+On entry to an interrupt the CPU pushes **PC (4 bytes) first, then SR (2 bytes)**:
+
+```
+(XSP+0)  SR  low byte  (= F)
+(XSP+1)  SR  high byte (SYSM, IFF2-0, MAX, RFP)
+(XSP+2)  PC  bits 0-7
+ ...
+(XSP+5)  PC  bits 24-31
+```
+
+`RETI` pops SR from `(XSP)`, then the 32-bit PC from `(XSP+2)`, and adds 6 to XSP. This is
+what the Toshiba manuals say (RETI: "SR ← (XSP), PC ← (XSP+2)") and the console agrees:
+an ISR that copied its own frame read `44 88 | 30 0D 20 00` = SR `8844H`, PC `00200D30H`.
+
+🔑 It only matters when code **reads or builds** a frame — an ISR that inspects the
+interrupted PC or SR, a hand-made frame followed by `RETI`, a task switcher. Any such code
+must use `(XSP+2)` for the PC. Emulators that push the other way round run normal games
+fine and break exactly this kind of code.
+
+ℹ️ The retail BIOS's dispatcher (the routine that jumps to the `0x6FB8-0x6FFF` user
+vectors) does `push` … `pop`, then `pushw (vector+2)`, `pushw (vector)`, `ret`: **the stack
+is untouched** when your handler starts, so `(XSP)` in a user ISR *is* the hardware frame.
+
+### 38.2 Flags — bits 5 and 3 of F do not exist
+
+`POP F` of `FFH` followed by `PUSH F` reads back **`D7H`**; of `00H`, `00H`. F is
+`S Z 0 H 0 V N C`: bits 5 and 3 always read 0, whatever was written (also through
+`POP SR` / `RETI`).
+
+### 38.3 PC bits 24-31 are kept, but ignored for addressing
+
+`RET` to `FF000000H + label` runs the code at `label` normally (only A0-A23 go out), but
+the upper byte **stays in PC**: the next `CALL` pushes `FF20xxxxH`. A return address read
+from the stack may therefore carry a non-zero top byte — mask it with `0x00FFFFFF` before
+comparing addresses.
+
+### 38.4 The "dummy" opcodes power the console off
+
+The 900/L1 manual reserves first bytes `01H` and `04H` (`NORMAL` / `MAX` on the old 900)
+and the second bytes `1AH`, `1BH`, `3BH`, `3FH` after a register prefix (`C8+r`…) as
+"dummy instructions — do not use them". They are **not** NOPs: on the console they raise the
+undefined-instruction interrupt, whose BIOS handler (`0xFF2305`) disables interrupts and
+**switches the console off**. Work RAM survives that power-off. A disassembler that shows
+one of these codes in reachable game code has decoded the wrong boundary.
+
+### 38.5 Instruction timing — the 900/L1 table is exact
+
+Run from RAM (no wait state), long unrolled chains, operands chosen so that no division
+overflows: **every figure equals the 900/L1 state count × 2**.
+
+| Instruction | measured (cycles) | 900/L1 states |
+|---|---|---|
+| `MUL RR,r` byte / word | 22 / 28 | 11 / 14 |
+| `MULS RR,r` byte / word | 18 / 24 | 9 / 12 |
+| `DIV RR,r` byte / word | 30 / 46 | 15 / 23 |
+| `DIVS RR,r` byte / word | 36 / 52 | 18 / 26 |
+| `CPIR`, one iteration | ≈ 12 (11.5) | 6 (`6n + 1`) |
+| `LD R,r` | 4 | 2 |
+| `LD R,r` with an extension register (`C7`/`D7` prefix, e.g. `ld a,qa`) | 6 | 2 + 1 |
+| `NOP` | 4 | 2 |
+
+The `r` surcharge of §37.5 (**+1 state for an extension-register code**) is real: +2
+cycles with an empty instruction queue *and* with a full one (the prefixed `LD` placed
+after a `MUL` that refills the queue), so it is an execution state, not the fetch of the
+extra byte. `JP #24` to the next instruction, from the cartridge, costs 20 cycles.
+
+⚠️ Older notes (and the first version of §37.6) said MUL/DIV were "more expensive on
+silicon than the datasheet". Measured in isolation they are not: the extra cost seen in
+whole-loop calibrations came from instruction fetch, queue refills after branches and
+cartridge wait, not from the multiplier.
+
+### 38.6 Bus wait states and access splitting
+
+- **The BIOS's `BEXCS = 02H` ("1 wait + n" in the datasheet) behaves as 0 wait** — exactly
+  like `03H`, on every access tested. SNK's "0 wait" is what the silicon does.
+- One programmed wait costs **+2 cycles per bus cycle** (`01H` = 1 wait, `00H` = 2 waits),
+  for RAM, K2GE registers and BIOS ROM. The CPU's own I/O registers (`0x00-0x7F`) are not
+  affected.
+- The bus splits accesses exactly as the TMP95C061 datasheet (Table 3.6 (2)) says: an odd
+  word = 2 bus cycles, a 32-bit access = 2, an odd 32-bit access = 3. Compared with a byte
+  or even-word access at 0 wait: odd word **+4 cycles**, even long **+4**, odd long **+8**;
+  code running from RAM pays its fetch bus cycles too. **Keep words and longs on even
+  addresses.**
+- A data read from the BIOS ROM costs one bus cycle more than the same read from RAM.
+
+### 38.7 Reading back the CPU's I/O page
+
+- **Write-only registers read `FFH`**, not the value written: `B0CS`-`B3CS`, `BEXCS`
+  (`68H`-`6CH`), `DREFCR` (`5AH`), `DMEMCR` (`5BH`). `MSAR0`, `MSAR1`, `MAMR1` do read
+  back the value written.
+- **The interrupt-priority registers `70H`-`7AH` are read-modify-write prohibited**
+  (datasheet): their level bits are write-only. Restore them with a constant (the BIOS
+  leaves `INTET01`, `INTES0`, `INTETC01` = `00H`), never with `reg & mask` of a read.
+- **The 22 unassigned addresses** of the page (`00H 02H 03H 05H 07H 08H 0AH 0BH 0CH 0EH
+  0FH 14H 1CH 1DH 21H 2AH 2BH 3BH 4AH 4BH 4FH 59H`): `00H` and `0CH` read `00H`, the other
+  20 read `FFH` (read only; writing them was not tested).
+
+### 38.8 Hand-off values left by the BIOS
+
+| Register | value when the game starts | meaning |
+|---|---|---|
+| `WDMOD` (`0x6E`) | **`F0H`** | watchdog ON, `WDTP = 11` (2²²/fc), HALT mode = RUN |
+| `0x6F83` | **`40H`** | bit 6 = 1: a game alarm (`VECT_ALARMSET`) reaches the user vector `0x6FC8` without the game setting anything |
+
+`INTNEST` (control register `3CH`, `ldc wa,3CH` = `D8 2F 3C`; asm900 does not know the
+name) reads an arbitrary but stable value inside a VBlank ISR (`DB59H` on one console): the
+BIOS never initialises it and no document gives its reset value. **Do not use its absolute
+value**; only differences could mean something.
 
 ---
 

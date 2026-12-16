@@ -253,6 +253,9 @@ HW_WATCHDOG = WATCHDOG_CLEAR;
 
 ### 5.6 BIOS_ALARMSET (9) — In-game alarm
 
+The alarm reaches the user vector `0x6FC8` only if bit 6 of `0x6F83` is set. The retail
+BIOS hands over with `0x6F83 = 40H` (measured), so a game does not have to set it.
+
 ```c
 /* xiy = pointer to NgpcAlarm { u8 day, u8 hour, u8 minute } (BCD) */
 __asm(" ld rw3, " NGPC_STR(BIOS_ALARMSET));
@@ -322,7 +325,10 @@ u8 minutes = BCD_TO_BIN(t.minute);  /* 0x30 -> 30 */
 
 ## 7. Watchdog
 
-The console resets the CPU if the watchdog is not fed for ~100ms.
+If the watchdog is not cleared for **~0.68 s** (2²²/fc with the BIOS setting `WDMOD = F0H`;
+measured 0.675 s on a console), the BIOS watchdog handler **switches the console off** — it
+does not reset. Do not write `WDMOD`. The undefined-instruction handler (`0xFF2305`) does the
+same power-off. Work RAM survives both.
 VBlank (60 Hz) feeds it automatically in the typical system layer.
 
 ```c

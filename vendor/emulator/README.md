@@ -22,7 +22,7 @@ is a feature you can run yourself — see [ROM analysis](#rom-analysis).
 | Version | Installation and details |
 | --- | --- |
 | Desktop | Python/Qt application described below; standalone builds in [Releases](https://github.com/Tixul/Ngpcraft_emulator/releases). |
-| Libretro 0.4 | [RetroArch core](libretro/README.md), with sources and a [Windows x64 prebuilt](libretro/prebuilt/windows-x86_64/). Compiles the same `cpp/` sources and `hle_bios/` firmware as the desktop. |
+| Libretro 0.4 | [RetroArch core](libretro/README.md), with sources and a [Windows x64 prebuilt](libretro/prebuilt/windows-x86_64/). Compiles the same `cpp/` sources and `hle_bios/` firmware as the desktop. Supports **RetroAchievements** (existing Neo Geo Pocket sets) and cheats. |
 | Android 1.3 | [Native Android application](android/README.md), Android 7.0+, universal signed APK. Can be launched from frontends such as ES-DE and Daijishō. Prepared for manual publication in Releases. |
 
 Android sources are maintained separately; this repository contains its installation notes, while APKs are distributed as release assets. Android and Libretro use the same emulation core and clean-room HLE BIOS as the desktop.
@@ -96,13 +96,18 @@ Android sources are maintained separately; this repository contains its installa
   consoles **on one PC** (a second window), over your **LAN**, or **online** (a built-in
   lobby, or share a direct address). Each player has their own controls. And when the ping
   is what hurts, **🪞 mirror mode** keeps the match at full speed by sending only the
-  controller bytes. See [Two players & link](#two-players--link-cable).
+  controller bytes. The cable also reaches a **Dreamcast running in Flycast**, for the
+  games that talk to a Dreamcast game. See [Two players & link](#two-players--link-cable).
 - **Fully remappable** — console buttons *and* every in-game hotkey, with a warning when
   a binding would collide. The console buttons are bound **on a picture of the console**:
   each field sits next to the button it drives, so you pick the D-pad's *left* rather than
   a row labelled "Left".
 - **Themes** — follows your desktop's light/dark setting by default, or pick Light or Dark
   explicitly. Switches live, no restart.
+- **C source debugging** — build your game with the
+  [NgpCraft toolchain](https://github.com/Tixul/NgpCraft_Toolchain) and `-g`, and the
+  debugger shows your **C code** with the line being run: step into, over and out of
+  functions, and set breakpoints on lines. See [Source](#source--step-through-your-c-code).
 - **Debug tools** (`F1`) — a real debugger: symbols, instruction stepping, call stack,
   raster event timeline, read *and* write watchpoints, an editable hex view with access
   highlighting, RAM search, **show/hide any video layer** on the live picture, a tile
@@ -130,10 +135,24 @@ Android sources are maintained separately; this repository contains its installa
 - **Patches applied on load (IPS / BPS)** — put `Game.ips` or `Game.bps` next to
   `Game.ngc` (for a game inside an archive: next to the archive, named after the game)
   and the fan translation or hack is applied in memory as the game loads. The ROM file is
-  never touched, and the game's save goes to the separate `.flash` file so the clean dump
-  stays clean. A `.bps` made for another dump is refused and the reason is shown; an
+  never touched, and the patched game gets **a save of its own** (`saves/Game.patch.flash`),
+  so the clean dump stays clean and playing the original again never loads the patched
+  game's save. A `.bps` made for another dump is refused and the reason is shown; an
   `.ips` carries no checksum, so the name of the patch in use is shown at every launch.
   *Settings ▸ General* can turn it off.
+- **Homebrew & Patches catalogue (optional, online)** — two pages in the sidebar, fed by
+  the lists [ngpc-dev.com](https://www.ngpc-dev.com) publishes. *Homebrew*: the games
+  whose authors allowed them to be listed, with screenshots and a button to the game's
+  page on the site (the game itself is downloaded there, from its author). *Patches*:
+  translations, fixes and leaderboard patches, matched against **your** library — a
+  played cartridge, its save written inside the ROM, is still recognised as the dump the
+  patch was made for. *Install* applies the patch at every launch without changing your
+  file (right-click the game in the library to switch patches or go back to the
+  original); *Make a patched copy* writes a new ROM next to yours. A patched game always
+  saves to its own file; when the original already has a save you choose, the first
+  time, whether the patched game starts a new game or from a copy of it (the original
+  save is only read). **Nothing goes online until you say so**: the first start asks,
+  and *Settings ▸ Internet* changes it at any time.
 - **ROM analysis** — right-click a game to boot it, drive it, and report what is wrong
   with it. See [ROM analysis](#rom-analysis).
 - **Crash reports** — a ROM fault writes a detailed `crashes/*.txt` (reason, PC, opcode,
@@ -165,7 +184,8 @@ On Windows a prebuilt core (`cpp/build/ngpc_core.dll`) is included, so it runs a
 ### Prebuilt download (no Python needed)
 
 Grab the build for your platform from the [Releases](../../releases) page and run it —
-nothing to install. ROMs, saves and screenshots live in folders next to the app.
+nothing to install. Windows/Linux keep ROMs, saves and screenshots next to the program.
+Packaged macOS builds use the external data profiles described below.
 
 **Windows, Linux and macOS are built from this same source** by GitHub Actions
 ([`.github/workflows/build.yml`](.github/workflows/build.yml)): each tagged release runs the
@@ -220,9 +240,11 @@ asks GitHub for the latest release and tells you whether there is a newer one.
 - **macOS**: the button opens the download page instead of replacing the application.
   Follow the [macOS backup precautions](#macos-application-bundle-and-upgrades) before
   changing an existing installation.
-- **At startup** the emulator checks by itself, at most once a day, and never opens a window
-  over a game you are playing (the Settings page says it instead). Untick *Check for
-  updates at startup* to turn this off; *Skip this version* silences one release.
+- **At startup** the emulator checks by itself, at most once a day — only if you allowed
+  it when the first start asked about the Internet (or ticked *Check for updates at
+  startup* since) — and never opens a window over a game you are playing (the Settings
+  page says it instead). Untick the box to turn this off; *Skip this version* silences one
+  release.
 - **Windows/Linux in-app updates keep your data**: only the program file is replaced.
   Saves, save states, settings, covers and the library sit in folders next to it and
   are not touched.
@@ -248,6 +270,87 @@ pyinstaller --noconfirm --clean NgpCraftEmulator.spec    # any platform
 
 The spec branches on the host OS (core library name, icon format, macOS `.app` bundle), so
 the same file produces the right thing everywhere.
+
+### macOS data and legacy imports
+
+Packaged macOS builds keep writable data under
+`~/Library/Application Support/NgpCraft/`, in the profile selected by
+`active-profile.json`. Python/Qt, language files, official artwork and the bundled
+clean-room HLE BIOS remain read-only application resources. Running from source and
+Windows/Linux retain their existing paths unless explicitly opted in.
+
+**Preserve your entire old `.app` before replacing it.** Older builds stored ROMs,
+flash saves, console RAM/RTC, savestates, debugger watches/breakpoints/cheats, covers,
+thumbnails, screenshots/GIFs/recordings, logs, play history and portable/settings
+backup INIs inside `.app/Contents/MacOS`. Optional BIOS files may also be there.
+The old default save mode could modify the ROM itself: back up ROMs as well as
+`saves/`. This change cannot recover files already discarded with an old bundle,
+and is not a recommendation to overwrite an existing installation.
+
+On first launch, choose an explicit new profile or import from the preserved old
+application/data directory. Launch with `--import-data` to import another backup
+later. An import previews the file list and destination, requires confirmation,
+creates a hash-verified backup, then copies into a separate profile. Only after
+verification is the active selection changed atomically; restart is required.
+Nothing is merged, deleted or overwritten in the old application or another profile.
+If Finder opened a ROM during a successful import, its request is retained for the
+next launch and internal ROM paths are mapped to the verified copied files. The
+handoff is tied to the selected profile and ROM hashes; a missing/changed file or
+changed selection stops automatic opening with a visible error. The metadata at
+`pending-open.json` is retained for review (preserve/move that file aside to cancel
+the handoff). Requests are acknowledged after the normal GUI open handler returns;
+an interrupted delivery can be retried on restart. Cancelling an import does not
+create a handoff or a fresh profile.
+Close **all** emulator instances before importing. Sources changing during the copy,
+symlinks and ambiguous save bindings stop the import. References to internal files
+outside the inventory also block activation instead of silently omitting them. Unknown/unlisted files in the
+old bundle are left untouched and require manual review; keep the whole old app.
+
+If the backup was renamed/moved, supply its original installation location when
+asked, so references to verified copied files can be mapped correctly. External ROMs,
+BIOS and folders are not copied, moved or rewritten. Native QSettings retain their
+existing organization/application identity; imported internal path references are
+mapped when read. Existing explicit save modes remain respected. The managed
+profile's default, when no mode was selected, is **Separate file**; selecting
+**In the ROM** or **Both** can still write an external ROM.
+
+For a fixed, explicitly selected portable location, set `NGPCRAFT_DATA_DIR` to an
+absolute directory **outside every `.app`** before launching. It contains profiles,
+backups and portable INI settings. `NGPCRAFT_SETTINGS` remains a settings-only
+redirect. The application can move independently of this data directory. Do not move
+or rename the data directory itself: paths/save identities are bound to its absolute
+location and startup refuses a relocated selection instead of silently losing track
+of saves. Automatic data-root relocation is not implemented.
+
+The data root has one writer lock shared by the app and importer. A second install
+using that root forwards to the running instance; `--new-instance` requires a
+separate data root. Managed `--robot` automation also requires an explicitly selected,
+already initialized test-data root and holds the same writer lock; it cannot use the
+default user profile implicitly. This does not change existing two-console local-link save rules.
+Keep sufficient space for the source-sized backup plus a separate working copy.
+An interrupted import retains its journal, source, backup and staging/profile copy;
+it never selects an empty replacement. A fully verified unactivated copy can be
+resumed by applying the same plan. Earlier incomplete copies remain for inspection.
+
+For explicit ambiguous-ROM bindings or recovery, run from this source tree with its
+Python dependencies installed (use a scratch data root to experiment):
+
+```bash
+python ngpc_migration.py preview /path/to/Old.app --data-dir /path/to/data > plan.json
+# Review plan.json. --origin supplies the original app path for a moved backup.
+# --bindings accepts a JSON object: {"saves/Game.flash": "/absolute/path/Game.ngc"}.
+python ngpc_migration.py apply plan.json --confirm
+python ngpc_migration.py status --data-dir /path/to/data
+python ngpc_migration.py rollback TRANSACTION_ID --data-dir /path/to/data --confirm
+```
+
+Rollback snapshots new profile progress before restoring a previous managed profile;
+both profiles are retained. With no previous managed profile it refuses to select
+blank data: use the preserved old app instead. Native preference changes are not
+rewound by profile rollback. Backups are never automatically cleaned up.
+Developer ID signing, notarization, translocation/first-download behavior and a full
+release upgrade matrix still need separate distribution acceptance. A writable data
+root does not solve every existing runtime save-error or disk-failure scenario.
 
 ### Building the core (other platforms / from source)
 
@@ -552,8 +655,10 @@ Three different things, kept separate:
 - **In-game saves** — the game's OWN save (RPG progress, high scores, options), written by
   the cartridge's flash. Choose how it is stored in **Settings ▸ General ▸ "In-game save"**:
   - **In the ROM (.ngc)** — written back into the cartridge file itself, exactly like the
-    flash chip on a real cartridge. The save travels with the ROM. *(default)*
-  - **Separate file** — a `saves/<rom>.flash` beside it; the ROM is never modified.
+    flash chip on a real cartridge. The save travels with the ROM. *(legacy/source default)*
+  - **Separate file** — a `saves/<rom>.flash` in user data; the ROM is never modified.
+    This is the managed macOS default. Managed filenames include a path hash to
+    distinguish same-named games in different folders.
   - **Both** — into the ROM and a `.flash` backup.
 
   Commercial games reach the flash through the **BIOS** — and the built-in clean-room BIOS
@@ -767,8 +872,22 @@ player toolbar's **🔗** button:
   Every step of an online attempt is also written to **`logs/netplay.log`** next to the
   emulator (what each side announced, the refusal, the raw system error); attach it when
   reporting a link problem.
+- **Dreamcast (Flycast emulator)…** — the NGPC ↔ Dreamcast cable, with the Dreamcast
+  running in [Flycast](https://github.com/flyinghead/flycast) on the same PC or another one.
+  Start Flycast with its *BattleCable* option pointed at the emulator:
 
-Both players must run a **compatible game** (same title), exactly like real hardware.
+  ```
+  flycast -config "network:BattleCable=yes,network:server=127.0.0.1:42500"
+  ```
+
+  then pick *Dreamcast (Flycast emulator)…* in the 🔗 menu and give Flycast's address
+  (`127.0.0.1:37391` on the same PC). There is no connection step: the cable is live at
+  once, and the bytes flow when both games open their link menus. Tested with
+  *SNK vs. Capcom: Match of the Millennium* sending its VERSUS points to *Capcom vs. SNK
+  Millennium Fight 2000* (the Japanese Dreamcast release, not the *Pro* edition).
+
+Both players must run a **compatible game** (same title), exactly like real hardware. A
+Dreamcast link needs the matching Dreamcast game.
 
 ### How fast an online game runs
 
@@ -842,9 +961,9 @@ numbers are in [`hw_calibration/`](hw_calibration/README.md).
 | `mul` / `div`, **word** form | 19 states / 56 cycles | ⚠️ **No single constant can be right.** Three silicon-backed authorities give three numbers: Appendix B table (4) **14 / 23 states**, `cpu_calib_v17` (marginal slope) **17 / 52**, the corpus (loop level) **19 / 56**. That is not a contradiction — the 900/L1 divide has **variable latency**, the table is a *floor*, and the two ROMs divide **different operands**. The corpus value ships; re-deriving from v17 and arming it puts `MUL` at **+6.1 %** |
 | interrupt entry (`kIrqDeliveryCycles`) | 18 states (36 cy) | `cpu_calib_v8`, and **cleared** by v18: a `nop` inside an ISR costs 4.03 cy (same as outside), so the handler's code is billed correctly and the entry was never the suspect. Appendix B table (11) gives **18 states**, `JP (FFFF00H + vector)` included — a single value, not the 28/24/22/18 set quoted elsewhere |
 | `irq_transparent_queue` — an interrupt is **transparent** to the interrupted stream's bus state (queue/debt saved on delivery, restored on `reti`) | **on** | `cpu_calib_v19` (silicon, 2026-08-29). Without it the ISR's cycles **refill the interrupted code's queue**, so an interrupt made the interrupted code *cheaper* (−0.574 cy/instruction) — impossible, since during the ISR the bus is fetching the ISR's own bytes. ⚡ v19 measures the per-interrupt cost against how bus-bound the interrupted loop is: **112.6 / 112.0 / 110.7 / 110.5**, contrast **+1.5**, where both overlap models predicted **+18.0** and **+11.6**. Armed, our contrast is **−1.2**. ⛔ And `branch_taken_extra` is **not** charged on a transparent `reti`: it models queue *refill*, and a restored queue is not refilled |
-| `ldir_cost` / `ldirw_cost` — per iteration of the byte / word block copy | **14 / 14** | `cpu_calib_v20` and `v21` on silicon: a `ldirb` **and** a `ldirw` both cost **14,0x cy per iteration** RAM→RAM — exactly Appendix B (3), `7n + 1` **states**. ⚠️ Our long-standing **18** was not wrong, it was **mis-attributed**: fitted against Bomberman's HiColor copier, which copies **ROM → VRAM**, it carried 14 (the instruction) **+ 4** (the price of reading its source over the cart's **8-bit** bus). Applying it to every transfer made us **29 % too expensive** on any RAM→RAM or RAM→VRAM copy — most of what games do |
+| `ldir_cost` / `ldirw_cost` — per iteration of the byte / word block copy | **14 / 14** | `cpu_calib_v20` and `v21` on silicon: a `ldirb` **and** a `ldirw` both cost **14,0x cy per iteration** RAM→RAM — exactly Appendix B (3), `7n + 1` **states**. ⚠️ Our long-standing **18** was not wrong, it was **mis-attributed**: fitted against the reference HiColor copier, which copies **ROM → VRAM**, it carried 14 (the instruction) **+ 4** (the price of reading its source over the cart's **8-bit** bus). Applying it to every transfer made us **29 % too expensive** on any RAM→RAM or RAM→VRAM copy — most of what games do |
 | `block_cart_src_per_byte` — extra cycles per byte a block transfer reads **from the cart** | **2** | `cpu_calib_v21`, four paths of the same `ldirw`: RAM→RAM **14,04**, RAM→VRAM **14,12** (the destination costs **nothing**, +0,08), ROM→RAM **18,16**, ROM→VRAM **18,16** — the **source** carries all of it, +4,12 per word iteration, and the two effects are **additive** (+4,20 predicted). ⛔ The **byte** form's 2 cy is *derived* from the word measurement (4 ÷ 2), not measured directly |
-| `vram_wait` — cycles per **data access** to display RAM **during active display**, **block copies excluded** | **10** | `cpu_calib_v3` on silicon: **VWR 452** against **MEM 471**. Shipped at 0 until 2026-08-30, where VWR read **503** (+11.3 %) — and worse, a VRAM write cost *less* than a RAM write, since VRAM is excluded from `charge_data_access`. ⚡ **Per ACCESS, not per byte** — `cpu_calib_v20` page 3, silicon: a word write and a byte write to VRAM both cost **2,95 cy** more than the same write to RAM, ratio **1,00**. v3 could not tell (it only writes bytes, where the two forms coincide). The two shots agree on the value (2,74 and 2,95 cy/write) ⇒ **10**, which balances both (v3 −0,9 %, v20 +1,3 %). ⛔ **Not charged during a block transfer** (`in_block_copy`), and `cpu_calib_v21` says why: on a block copy the **destination costs nothing at all** — RAM→RAM 14,04 against RAM→VRAM 14,12, a difference of +0,08. The K2GE throttle is real on an isolated write and simply does not bite there. (Billing it anyway made Bomberman's HiColor copier drift off its 4120-cycle slice and corrupt one line per band; `test_bomberman_hicolor_phase` catches it.) |
+| `vram_wait` — cycles per **data access** to display RAM **during active display**, **block copies excluded** | **10** | `cpu_calib_v3` on silicon: **VWR 452** against **MEM 471**. Shipped at 0 until 2026-08-30, where VWR read **503** (+11.3 %) — and worse, a VRAM write cost *less* than a RAM write, since VRAM is excluded from `charge_data_access`. ⚡ **Per ACCESS, not per byte** — `cpu_calib_v20` page 3, silicon: a word write and a byte write to VRAM both cost **2,95 cy** more than the same write to RAM, ratio **1,00**. v3 could not tell (it only writes bytes, where the two forms coincide). The two shots agree on the value (2,74 and 2,95 cy/write) ⇒ **10**, which balances both (v3 −0,9 %, v20 +1,3 %). ⛔ **Not charged during a block transfer** (`in_block_copy`), and `cpu_calib_v21` says why: on a block copy the **destination costs nothing at all** — RAM→RAM 14,04 against RAM→VRAM 14,12, a difference of +0,08. The K2GE throttle is real on an isolated write and simply does not bite there. (Billing it anyway made the reference HiColor copier drift off its 4120-cycle slice and corrupt one line per band; `test_hicolor_copier_phase` catches it.) |
 
 **Where this lands.** Against 26 silicon measurements from five calibration ROMs, the model
 is at **0.18 % mean error, 0.77 % worst case** — every one of the 26 cells now under 1 %.
@@ -865,7 +984,7 @@ over-charging the bus to make up for a branch that cost nothing.
 ⛔⛔ **And a measured per-instruction cost already contains its own memory traffic.**
 `data_access_cycles` is charged in `load_sized`/`store`, so three paths must be excluded by
 hand or they are billed twice: **block transfers** (`ldir_cost`/`ldirw_cost` were measured
-against Bomberman's 4120-cycle slice — double-charging cost +43 % per block and shredded
+against the reference copier's 4120-cycle slice — double-charging cost +43 % per block and shredded
 Cool Boarders' HUD), **interrupt entry** (Toshiba's 28/24/22/18 states are keyed on the
 *stack area's* bus width, so they already include pushing PC and SR), and the interrupt's
 **own vector read** — that last one was a real bug, billed to the first instruction of every
@@ -919,7 +1038,7 @@ your map of a game survives across sessions. The contracts behind these panels �
 claims they are deliberately *not* allowed to make — are in
 [`specs/DEBUG_TOOLS.md`](specs/DEBUG_TOOLS.md).
 
-The 27 panels sit on **two rows** — a category on top (CPU · Memory · Video · Audio ·
+The 28 panels sit on **two rows** — a category on top (CPU · Memory · Video · Audio ·
 Analysis · ROM · Link), its panels underneath. One row stopped working somewhere around
 twenty: Qt then either shrinks every label past reading or hides half of them behind scroll
 arrows, and a tool whose tabs you cannot see is a tool you stop opening. The grouping is by
@@ -935,6 +1054,38 @@ caught, named in the status line (`⚠ Movie: AttributeError: …`), and the res
 keeps working. It is reported rather than swallowed: the failure is also recorded, so a test
 asserting "every panel refreshed" cannot pass on a window full of broken ones.
 
+### Source — step through your C code
+
+For games built with the [NgpCraft toolchain](https://github.com/Tixul/NgpCraft_Toolchain):
+
+```
+ngpcraft build my_game -g
+```
+
+`-g` writes `<rom>.ngdbg` next to the ROM: the C file and line of every address, and the name
+of every function. The ROM itself is identical with or without it, so you debug exactly what
+you ship. The emulator loads the file on its own when the game starts (or from the symbols
+button), and the **Source** tab (CPU row) shows your C file with the line being run.
+
+| Key / button | Action |
+|---|---|
+| `F11` · *Into* | Next C line, entering a called function if it has source. |
+| `F10` · *Over* | Next C line; calls run to their return. |
+| `Shift+F11` · *Out* | Run until the current function returns. |
+| *Run to line* | Run until the line under the cursor is reached. |
+| double-click a line | Set or clear a breakpoint on it. A line with no code of its own uses the next one that has some. |
+
+- Calls into code with no source (the BIOS, hand-written assembly, a library) and interrupts
+  run through in one go, so stepping stays in your code.
+- The view **follows** the line being run; untick *follow PC* to stay on the file you are reading.
+- The sources are looked up from the ROM's folder (the ROM normally sits in the project's
+  `bin/`). If they are elsewhere, point at the project with **Source folder…**.
+- The disassembly, symbols, call stack, watchpoints and every other panel work as usual
+  alongside.
+
+A ROM built without `-g`, or a commercial cartridge, has no source information: the tab says
+so, and the instruction-level tools below still work.
+
 ### Symbols
 
 Drop your linker map beside the ROM (`game.map` next to `game.ngc`) and it is loaded
@@ -942,7 +1093,9 @@ automatically — the disassembly, the breakpoints, the CPU panel and the analys
 all show `player_update+2E` instead of `20A31C`, and you can **type a symbol name
 anywhere an address is asked for**. Both map formats are read: the clean-room `t900ld`
 form and the **Toshiba `tulink`** map the official cc900 chain emits (bare hex addresses,
-long names wrapped onto the next line).
+long names wrapped onto the next line). A `.ngdbg` from `ngpcraft build -g` is preferred
+when there is one: it has everything the map has, plus the `static` functions the map
+does not list.
 
 ### Stepping and the disassembly
 

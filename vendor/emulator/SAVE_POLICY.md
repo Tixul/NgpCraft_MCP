@@ -211,7 +211,7 @@ Cette politique est **abstraite**. L'implementation concrete vit
 ailleurs et est deja en grande partie ecrite cote toolchain :
 
 - **Master strategy index (point d'entree unique cross-projets)** :
-  `../Doc de dev/Final/BIOS_FLASH_SAVES_STRATEGY.md`
+  `BIOS_FLASH_SAVES_STRATEGY.md`
   — couvre BIOS HLE, flash, saves pour les 3 projets de l'ecosysteme
   NgpCraft (toolchain + emulateur + live editor).
 
@@ -220,7 +220,7 @@ ailleurs et est deja en grande partie ecrite cote toolchain :
   workflow gap-filling, plan de tests.
 
 - **Lib de reference (propre au projet, HW-validated)** :
-  `../Doc de dev/NgpCraft_base_template/NgpCraft_base_template/src/core/ngpc_flash.{h,c}` + `ngpc_flash_asm.asm` — lib developpee
+  NgpCraft base template `ngpc_flash.{h,c}` + `ngpc_flash_asm.asm` — lib developpee
   pour le projet NgpCraft, utilisee par les ROMs cc900 du toolchain
   pour bypass les bugs BIOS flash. **Source de verite** pour le
   protocole AMD flash et le pattern append-only (32 slots × 256
@@ -228,12 +228,12 @@ ailleurs et est deja en grande partie ecrite cote toolchain :
   aucune contrainte de licence externe (c'est notre code).
 
 - **ROM de smoke HW-validated** :
-  `../NgpCraft_toolchain/StarGunner_save_lib_test/bin/main.ngc` —
+  `StarGunner_save_lib_test/bin/main.ngc` —
   exerce toute la stack save. A utiliser pour les tests end-to-end
   d'implementation HLE flash.
 
 - **Documentation fonctionnelle BIOS** :
-  `../Doc de dev/Final/BIOS_REF.md` — table SWI, conventions
+  `BIOS_REF.md` — table SWI, conventions
   d'appel, parametres bank-3. Suffisante pour 95% des HLE.
 
 - **Format savestate** :
@@ -301,7 +301,42 @@ index** plutot que de dupliquer l'info ici.
 Un `Jeu.ips` / `Jeu.bps` posé à côté de la ROM est appliqué EN MÉMOIRE au chargement
 (`core/softpatch.py`, réglage `general/soft_patching`). ⛔ La sauvegarde « dans la ROM »
 écrirait alors l'image PATCHÉE par-dessus le dump propre : un jeu patché est donc traité
-comme une archive (`LoadedRom.read_only` → `from_archive`), et sa sauvegarde va dans le
-`.flash` séparé. Ce fichier ne contient que les blocs écrits par le jeu, donc la même
-sauvegarde suit le jeu patché ou non. Tests : `tests/test_softpatch.py`
-(`test_patched_session_never_writes_into_the_rom_file`).
+comme une archive (`LoadedRom.read_only` → `from_archive`).
+
+⛔ **Révisé le 2026-12-15 : un jeu patché a SA PROPRE sauvegarde.** L'ancienne règle
+(« la même sauvegarde suit le jeu patché ou non ») fuyait : jouer patché, puis
+l'original, rendait à l'original la sauvegarde du jeu patché — et en mode « dans la
+ROM », l'écrivait dans son `.ngc`. Désormais `PlayPage._apply_patch` donne au jeu patché
+`saves/<jeu>.<clé>.flash` (`ngpc_patches.save_path`) : clé `patch` pour un `.ips` posé à
+côté, la clé du patch pour un patch du catalogue (§ 12). La sauvegarde de l'original
+n'est que LUE. Tests : `tests/test_softpatch.py`
+(`test_patched_session_never_writes_into_the_rom_file`) et `tests/test_catalogue.py`
+(`test_the_original_game_does_not_get_the_patched_save_back`,
+`test_a_patch_beside_the_rom_also_gets_its_own_save`).
+
+Limite connue : un `.ips` posé à côté d'un `.ngc` DÉJÀ JOUÉ (sauvegarde écrite dans la
+ROM) s'applique à ce fichier tel qu'il est — un IPS ne dit pas pour quel dump il est
+fait, donc impossible de retrouver le dump propre. La sauvegarde de l'original reste
+alors dans l'image patchée. Les patchs du catalogue n'ont pas ce défaut (§ 12).
+
+## 12. Patchs du catalogue (onglet Patchs, 2026-12-15)
+
+`ngpc_patches.Registry` (`<données>/patches/registry.json`) retient, par ROM, les
+patchs installés, celui qui est actif et le choix de sauvegarde. Au lancement :
+
+1. le patch s'applique au **dump propre** : le `.ngc` du joueur, blocs de sauvegarde
+   remis à 0xFF quand c'est ce qui redonne le CRC annoncé par le site
+   (`ngpc_patches.match`, `clean_candidates` : 64 Kio du haut de chaque puce, découpe
+   32/8/8/16 Kio, et les tailles standard sous la taille du fichier) ;
+2. le résultat est vérifié quand le site donne son CRC (patchs de classement) ; refusé →
+   le jeu ORIGINAL démarre, avec sa sauvegarde, et c'est dit à l'écran ;
+3. la sauvegarde est `saves/<jeu>.<clé>.flash`, clé stable d'une version à l'autre du
+   même patch (`Patch.save_key` : « french » pour French 1.0 comme 1.1) ;
+4. la première fois, si l'original a déjà une sauvegarde (dans la ROM ou dans son
+   `.flash`) : réglage `patches/save_policy` — `ask` (défaut : question, « nouvelle
+   partie » par défaut, fermer = nouvelle partie), `new`, ou `copy` (copie des blocs de
+   l'original, `snapshot_original_save`). Le choix est retenu par ROM et par clé.
+
+Une **copie patchée** (`write_copy`) est une cartouche à part : `Jeu [étiquette].ngc` à
+côté de l'original, jamais par-dessus un fichier existant ; si le joueur garde la
+sauvegarde, elle est écrite DANS la copie, comme une cartouche la porte.

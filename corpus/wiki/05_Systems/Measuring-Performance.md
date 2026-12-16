@@ -291,6 +291,29 @@ button that resets the maximum.
 Two reads and a subtraction. The entry line also calibrates a Timer0 split: which line does
 comparator N really fire on, with your VBlank handler in front of it?
 
+### 3.9 Bench traps met on a second finished game
+
+- **Prove a dropped frame is harmless by program.** Count VBlanks against main-loop turns; on every
+  mismatch capture that frame's screen and check that it is 100 % black (e.g. the image's extrema are
+  all zero). Only drops under a fully black screen are acceptable. "The drops are at the transitions",
+  without the capture, proves nothing.
+- **Print the tightest frames.** Store the scanline at the end of each frame's work (`RAS.V`) and list
+  the six worst over the run. A one-line margin is lost by any code move — including a data-only change
+  (Build Toolchain, "Growing const data moves every function").
+- **Validate an animated sprite pixel by pixel against its sheet**, on every rendered frame; tolerate
+  only the exact colours of objects that pass in front. A colour count passed a sprite that was garbled
+  one frame in ten.
+- **A bench option that writes a variable every frame fabricates symptoms.** Forcing invincibility by
+  rewriting the blink counter made the character "vanish" during a cut-scene where the game resets that
+  counter. Limit every bench write to the phase that needs it.
+- **Input has one frame of latency** (read at the top of the frame, used by the logic): a scripted
+  release is seen one frame later; enemies placed by the bench next to the character hit it first.
+- **Check the scenario reached the measured state** (door reached, fight over) before reading any number:
+  a pilot without its fire button can simply die on the way.
+- **Profiling by symbol:** `static` functions have no symbol, their cycles land in the public function
+  that precedes them in the file; a runtime bucket (`C9H_*`) can hold other code. Read the map and the
+  `cc900 -S` output before concluding.
+
 ## 4. Techniques with measured outcomes
 
 Sizes are project-specific; the *sign* and the reasoning generalize.

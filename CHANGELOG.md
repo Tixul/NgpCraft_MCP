@@ -3,6 +3,34 @@
 
 ## Unreleased
 
+- **Vendored emulator core updated (2026-12-16): console-measured accuracy pass.** `vendor/emulator/cpp`
+  carries the desktop core of 2026-12-16 (DLL SHA-1 `53796786`). Bus simulated per access, 30/30 console timing
+  lines exact; LDIR/LDDR interruptible between items; DIV/DIVS overflow results as on silicon; PC bits 24-31 kept;
+  interrupt request bits readable/clearable in `70H-7AH`; watchdog, 16-bit timer mode, ADC end-of-conversion,
+  per-line background colour; VRAM write wait 10 -> 4; I/O registers read back what the console reads (write-only
+  `FFH`, `3AH` = `7FH`, `70H-7AH` = `77H`); `RAS.V` (`0x8009`) now reads the line being prepared, one ahead of
+  the screen, as on console. Corpus: `Hardware-Registers` and `Effects-and-Raster` note the `RAS.V` offset.
+
+- **`link XIY, +N` is not a silicon bug; disassembler checked against the Toshiba code map (2026-12-15).**
+  ROM `hw_test_link_xiy` on a real NGPC: `link XIY,dd` with dd = -8 / 0 / +4 / +8 gives exactly Toshiba's values
+  (`PUSH r ; LD r,XSP ; ADD XSP,dd`); the old "N >= 5 broken on silicon" came from POSITIVE frame sizes, which fold
+  the frame onto the saved XIY. `bugs_silicon.json` `LINK_XIY_N_GE_5` rewritten (category `cpu_abi`, fix: `link XIY,-N`),
+  `asm_patterns.json` prologue, Build-Toolchain / DENSE_INDEX corrected. `vendor/disasm` synced: register group
+  checked against the Toshiba code map (undefined sizes flagged `!UNDEFINED`, BS1F/BS1B/MIRR/MULA/PAA/MINC/MDEC
+  added), `link r,+N` flagged `!SUSPECT` on any register.
+
+- **Corpus + `ngpc_bug_check`: console measurements of 2026-12-15 (CPU, interrupts, bus, watchdog).**
+  TLCS900-Reference §38 (new): interrupt frame = SR at `(XSP)`, PC at `(XSP+2)`; F bits 5/3 read 0; PC bits
+  24-31 kept but ignored for addressing; dummy opcodes `01H`/`04H` (and `1AH`/`1BH`/`3BH`/`3FH` after a
+  register prefix) power the console off; MUL/MULS/DIV/DIVS/CPIR cost exactly the 900/L1 states x 2 and the
+  extension-register prefix +1 state; BIOS `BEXCS = 02H` = 0 wait, odd word / long accesses take extra bus
+  cycles; write-only I/O registers read `FFH`; BIOS hand-off `WDMOD = F0H`, `0x6F83 = 40H`. **Corrected
+  everywhere:** the watchdog is ~0.68 s (2^22/fc, measured 0.675 s), not ~100 ms, and its expiry switches the
+  console off (no reset). Effects-and-Raster §1.5 / Game-Loop §1.1: micro-DMA is blocked under `DI` (request
+  kept) and a micro-DMA request ends a `halt`; the VBlank interrupt follows the window. Link-Cable: transmit
+  timing (single buffer, `INTTX0` near the end of the stop bit). §37.6 corrected (MUL/DIV are not under-stated
+  by the datasheet). `bugs_silicon.json`: 7 new hardware-validated entries.
+
 - **New tool `ngpc_build`: the NgpCraft toolchain (v2) is bundled.** `vendor/ngpcraft_toolchain/` holds the
   open-source C compiler, assembler and linker for the TLCS-900/H and the `ngpcraft` command line, synchronised
   from the NgpCraft_Toolchain repository by `scripts/sync_vendor_toolchain.sh <checkout>`. `action='new'` creates

@@ -293,10 +293,15 @@ def _safe(data, i, n=1):
 # ============================================================
 
 def check_broken_link(n):
-    """LINK XIY, N with N >= 5 is broken on NGPC silicon.
-    CC900 always uses N=0 (link XIY, 0); our toolchain enforces N<=4 max.
-    Bisect validation: z10(N=8)/z11(N=6)/z12(N=5) all failed on real hardware."""
-    return n >= 5
+    """True when LINK has a POSITIVE frame size (a frame that folds back).
+
+    Toshiba: LINK r,dd = PUSH r ; LD r,XSP ; ADD XSP,dd. Locals need dd < 0;
+    with dd > 0 XSP rises back over the saved register (and past +4, over the
+    caller's data), so the next pushes destroy them. HW-confirmed 2026-12-15
+    (hw_test_link_xiy: dd = -8 / 0 / +4 / +8 give exactly the Toshiba values).
+    The old belief "link XIY,N>=5 broken on silicon" (bisect z10/z11/z12) was
+    this sign error of the old toolchain, not a CPU defect."""
+    return n > 0
 
 # ============================================================
 # decode_fixed — simple 1..4 byte opcodes
@@ -640,6 +645,36 @@ def _zz_regs(b):
 def _imm_for_size(sz):
     return {'b': 1, 'w': 2, 'l': 4}.get(sz, 1)
 
+# ---- Undefined opcodes (Toshiba TLCS-900/L1 catalogue, appendix C code maps) ----
+# Executing one raises INTUNDEF (vector 0x08). The NGPC BIOS handler (0xFF2305)
+# POWERS THE CONSOLE OFF (RAM survives). Measured on a real NGPC 2026-12-15 for the
+# crossed-out "dummy" codes 01H, 04H and reg-group sub-ops 1A/1B/3B/3F; the blank
+# codes are undefined per the same maps (not measured one by one).
+UNDEF_MEASURED = ('!UNDEFINED opcode -> INTUNDEF: the NGPC BIOS powers the console '
+                  'off (HW-measured 2026-12-15)')
+UNDEF_BLANK    = ('!UNDEFINED opcode (blank in the Toshiba code map) -> INTUNDEF: '
+                  'the NGPC BIOS powers the console off')
+_UNDEF_FIRST_MEASURED = {0x01, 0x04}
+_UNDEF_FIRST_BLANK    = {0x1F, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57,
+                         0xC6, 0xD6, 0xE6, 0xF6}
+
+# Register group (C8+zz+r / C7, D7, E7 escapes), 2nd byte -> sizes that exist
+# (catalogue 900/L1 p170 code map + appendix A size columns). Anything else is
+# undefined: e.g. LINK/UNLK are long-only, DAA byte-only, MIRR/MULA/BS1x/MINC/MDEC
+# word-only, EXTZ/EXTS/PAA word+long, SCC/DJNZ/EX/CP r,#3/bit ops byte+word.
+_REG_SUB_SIZES = {}
+def _rs(subs, sizes):
+    for x in subs: _REG_SUB_SIZES[x] = sizes
+_rs((0x03, 0x04, 0x05), 'bwl'); _rs((0x06, 0x07), 'bw'); _rs(range(0x08, 0x0C), 'bw')
+_rs((0x0C, 0x0D), 'l');  _rs((0x0E, 0x0F), 'w'); _rs((0x10,), 'b')
+_rs((0x12, 0x13, 0x14), 'wl'); _rs((0x16, 0x19), 'w'); _rs((0x1C,), 'bw')
+_rs(range(0x20, 0x25), 'bw'); _rs(range(0x28, 0x2D), 'bw'); _rs((0x2E, 0x2F), 'bwl')
+_rs(range(0x30, 0x35), 'bw'); _rs((0x38, 0x39, 0x3A, 0x3C, 0x3D, 0x3E), 'w')
+_rs(range(0x40, 0x60), 'bw'); _rs(range(0x60, 0x70), 'bwl'); _rs(range(0x70, 0x80), 'bw')
+_rs(range(0x80, 0xB8), 'bwl'); _rs(range(0xB8, 0xC0), 'bw'); _rs(range(0xC0, 0xD8), 'bwl')
+_rs(range(0xD8, 0xE0), 'bw'); _rs(range(0xE0, 0x100), 'bwl')
+_REG_SUB_MEASURED = {0x1A, 0x1B, 0x3B, 0x3F}   # crossed-out "dummy" codes
+
 def decode_zz_r(data, pos, cur_addr, base, reg_override=None, wide_override=None):
     if not _safe(data, pos, 2): return None
     b  = data[pos]
@@ -785,6 +820,30 @@ def decode_zz_r(data, pos, cur_addr, base, reg_override=None, wide_override=None
     if reg is None:
         return None
 
+    # ---- Size gate: sub-ops that do not exist at this operand size ----
+    if sz not in _REG_SUB_SIZES.get(c, ''):
+        uw = UNDEF_MEASURED if c in _REG_SUB_MEASURED else UNDEF_BLANK
+        return (2, 'db', f'0x{b:02X}, 0x{c:02X}', refs, uw)
+
+    # ---- Word-only / word+long specials (catalogue 900/L1 p170) ----
+    if c in (0x0E, 0x0F):                     # BS1F / BS1B A, r   (word)
+        return (2, 'bs1f' if c == 0x0E else 'bs1b', f'A, {reg}', refs, warn)
+    if c == 0x14:                             # PAA r               (word, long)
+        return (2, 'paa', reg, refs, warn)
+    if c == 0x16:                             # MIRR r              (word)
+        return (2, 'mirr', reg, refs, warn)
+    if c == 0x19:                             # MULA rr: dst coded LONG
+        # dst <- dst + (XDE) x (XHL), XHL -= 2 ; D8+r : 19 names the long register.
+        dst = wide_override if reg_override is not None else R32[b & 7]
+        return (2, 'mula', dst, refs, warn)
+    if c in (0x38, 0x39, 0x3A, 0x3C, 0x3D, 0x3E):
+        # MINCn / MDECn num, r (word) : the 16-bit immediate holds num - step.
+        if not _safe(data, pos, 4): return None
+        step = (1, 2, 4)[(c & 3)] if c < 0x3B else (1, 2, 4)[(c - 0x3C)]
+        num = (u16(data, pos + 2) + step) & 0xFFFF
+        mnem = ('minc' if c < 0x3B else 'mdec') + str(step)
+        return (4, mnem, f'0x{num:04X}, {reg}', refs, warn)
+
     # ---- Single-op instructions (second byte is exact) ----
     # ---- MUL/DIV immediate (second byte 0x08-0x0B, imm follows) ----
     # Dest = wide register (one size up), from prefix r field
@@ -794,7 +853,8 @@ def decode_zz_r(data, pos, cur_addr, base, reg_override=None, wide_override=None
             dr = wide_override
         else:
             dr = _mul_dest_reg(b & 7, sz)
-            if dr is None: return None
+            if dr is None:   # byte rr,# with W/B/D/H: "Specification not possible!"
+                return (2, 'db', f'0x{b:02X}, 0x{c:02X}', refs, UNDEF_BLANK)
         if sz == 'b':
             if not _safe(data, pos, 3): return None
             imm = data[pos + 2]
@@ -823,9 +883,12 @@ def decode_zz_r(data, pos, cur_addr, base, reg_override=None, wide_override=None
         # LINK r32, d16 (E8+r, 4 bytes total)
         if not _safe(data, pos, 4): return None
         n = s16(data, pos+2)
-        w = ''
+        w = warn
+        # Any register: a POSITIVE frame size folds the frame back over the
+        # saved register (see check_broken_link; bugs_silicon LINK_XIY_N_GE_5).
         if check_broken_link(n):
-            w = f'!BROKEN link N={n}>=5 (silicon bug)'
+            w = (f'!SUSPECT positive frame: XSP rises over the saved {reg} '
+                 f'(Toshiba ADD XSP,dd, HW-confirmed 2026-12-15); locals need link {reg}, -{n}')
         return (4, 'link', f'{reg}, {n}', refs, w)
 
     if c == 0x0D:
@@ -992,7 +1055,8 @@ def decode_zz_r(data, pos, cur_addr, base, reg_override=None, wide_override=None
     # sz='b' → R16 dest, sz='w' → R32 dest (datasheet §5 MUL/DIV)
     if 0x40 <= c <= 0x5F:
         dr = _mul_dest_reg(c & 7, sz)
-        if dr is None: return None
+        if dr is None:       # byte RR,r with an even RR code: no such register
+            return (2, 'db', f'0x{b:02X}, 0x{c:02X}', refs, UNDEF_BLANK)
         mnem = ('mul', 'muls', 'div', 'divs')[(c - 0x40) >> 3]
         return (2, mnem, f'{dr}, {reg}', refs, warn)
 
@@ -1582,6 +1646,10 @@ def decode_one(data, pos, cur_addr, base):
                 if r: return r
 
     # Fallback: unrecognized byte → emit raw db directive
+    if b in _UNDEF_FIRST_MEASURED:
+        return (1, 'db', f'0x{b:02X}', [], UNDEF_MEASURED)
+    if b in _UNDEF_FIRST_BLANK:
+        return (1, 'db', f'0x{b:02X}', [], UNDEF_BLANK)
     return (1, 'db', f'0x{b:02X}', [], '?? unknown opcode')
 
 # ============================================================
@@ -1665,9 +1733,8 @@ def detect_pattern(data, pos):
         # LINK XIY, N (ED = E8+5 = XIY prefix, 0C = LINK sub-op, d16 = displacement)
         if data[pos] == 0xED and data[pos+1] == 0x0C:
             n = s16(data, pos+2)
-            if n >= 0:
-                broken = ' !BROKEN' if n >= 5 else ''
-                return f'; --- function prologue (link XIY, {n}){broken} ---'
+            broken = ' !SUSPECT positive frame' if check_broken_link(n) else ''
+            return f'; --- function prologue (link XIY, {n}){broken} ---'
         # UNLK XIY (ED = XIY prefix, 0D = UNLK sub-op)
         if data[pos] == 0xED and data[pos+1] == 0x0D:
             return '; --- function epilogue (unlk XIY) ---'

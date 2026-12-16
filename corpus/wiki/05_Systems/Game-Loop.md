@@ -33,6 +33,11 @@ void ngpc_vsync(void) {
 }
 ```
 
+⚠️ **`halt` ends on ANY interrupt, and on a micro-DMA request too** (measured on a console:
+a Timer-0 raster DMA woke a `halt` on the very next line). With a raster DMA, a timer, the
+serial port or the sound CPU interrupt active, a bare `halt` is not a VBlank wait: loop
+until the VBlank counter changes (§1.2 / §1.3).
+
 ### 1.2 Flag-based sync
 
 The VBlank ISR writes `1` to a RAM flag (`0x4000`)
@@ -47,8 +52,8 @@ void wait_vbl(void) {
 }
 ```
 
-Advantage over `halt`: non-VBlank IRQs (Timer0, DMA completion) continue to fire
-during the wait. Advantage over CPU polling: no wasted cycles.
+Advantage over a bare `halt`: the wait ends on VBlank only. Non-VBlank IRQs (Timer0, DMA
+completion) and micro-DMA requests, which would end a `halt` early, do not break the sync.
 
 ### 1.3 Sync counters vs frame counter
 
@@ -177,8 +182,8 @@ to `0x6FB8..0x6FFC` — simpler than 18 individual assignments.
 
 ## 3. Watchdog & Blocking Loops
 
-The NGPC hardware resets the CPU if the watchdog register is not written within
-~100ms. The VBlank ISR (60 Hz) normally feeds it. In long blocking operations,
+If the watchdog register is not written within ~0.68 s (2²²/fc with the BIOS setting;
+measured 0.675 s), the BIOS switches the console off — there is no reset. The VBlank ISR (60 Hz) normally feeds it. In long blocking operations,
 feed it manually.
 
 ```c
@@ -606,7 +611,7 @@ which is safer for VBlank budget management.
 ### 7.2 Watchdog in long loops
 
 Pipeline B implementations feed the watchdog every iteration of their pool init loop (2952 iterations)
-to avoid a reset during startup. See [§3](#3-watchdog--blocking-loops) for the full pattern.
+to avoid a power-off during startup. See [§3](#3-watchdog--blocking-loops) for the full pattern.
 
 ### 7.3 Joypad Edge Detection
 
@@ -1027,6 +1032,24 @@ State cleanup   : on state transition, hide all sprites + clear tilemap.
 Statics at boot : hardware does NOT clear RAM at power-on (emulators do). Any static
                   read before it is written returns whatever was in the chip.
                   Set it explicitly in main(). See 11.1.
+Tile uploads    : upload the tiles of an animation frame in the SAME VBlank as the OAM flush
+                  that describes it, or double-buffer the tiles. OAM first, then new tiles
+                  into the same slots = one garbled frame per change (Sprites and OAM,
+                  "Animated sprite garbled for one frame at every animation-frame change").
+Screen change   : always through black (palette fade, with a RAM copy of the palettes so
+                  palette animations keep running). Rebuild the next screen under black;
+                  a dropped frame is acceptable only while the screen is 100 % black.
+Screen rebuild  : spread heavy loads over several frames under black (one big load = several
+                  dropped frames and skipped audio service). Clear a map with one overlapping
+                  LDIRW (first word 0, then copy adr -> adr+2), not with a C loop.
+Boot            : first thing in main(): background colour 0, 0x8118 = 0x80, outside-window
+                  colours (0x83F0..) 0, and fade to black BEFORE loading the Z80 driver,
+                  otherwise the screen flashes white. Re-open the window (0,0,160,152) on
+                  every screen.
+Raster split    : disarm a Timer0 HUD split before any screen that has no HUD; still armed,
+                  it shows the HUD rows over the top lines of the next screen.
+Map streaming   : draw the incoming column or row in pieces over several frames, one metatile
+                  ahead of the visible edge; a whole column at once (~27 lines) drops a frame.
 ```
 
 ### 11.1 RAM is not zero at power-on — and check your own crt0

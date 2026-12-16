@@ -167,6 +167,12 @@ the peer pulses RTS mid-byte.
 greys them out with "there isn't in channel 1". The link is channel 0, so this is only a
 warning against generalising from channel-1 documentation.
 
+⏱️ **Transmit timing (measured on a console, 19 200 baud, `CTSE = 0`).** The transmitter has
+a **single** buffer: `INTTX0` rises only once the byte has gone out — about **3 640 cycles
+after the `SC0BUF` write**, for a 10-bit frame of 3 200 cycles, i.e. around the end of the
+stop bit. There is no second stage to pre-load while a byte is shifting: write the next byte
+from the `INTTX0` handler. With `CTSE = 0` the UART shifts out with no cable plugged in.
+
 Practical rule: **wrap any long operation** (V-blank wait, heavy compute) with
 `COMOFFRTS … COMONRTS`, so the peer parks its next byte instead of overrunning you.
 

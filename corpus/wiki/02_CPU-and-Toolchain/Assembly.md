@@ -248,12 +248,12 @@ The linker fills in the correct address. Warning 501 on extern symbols is **norm
 
 ```asm
 ; Inside any loop running more than ~8000 iterations (long clears/copies),
-; kick the watchdog mid-loop or the hardware resets the console:
-ldb     (0x6f), 0x4e    ; write 0x4E (the NOP opcode) to SYSCR1 = watchdog clear
+; kick the watchdog mid-loop or the BIOS switches the console off:
+ldb     (0x6f), 0x4e    ; write 0x4E to WDCR (0x6F) = watchdog clear
 ```
 
-A tight clear/copy loop that exceeds the ~100 ms watchdog timeout will trigger a reset
-unless the watchdog is cleared periodically from inside the loop body.
+A loop that runs longer than the ~0.68 s watchdog timeout (measured 0.675 s) switches the
+console off unless the watchdog is cleared periodically from inside the loop body.
 
 ---
 

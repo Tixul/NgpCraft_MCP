@@ -88,7 +88,7 @@ Full treatment, including the baud arithmetic and the CTS/RTS rules: [Link Cable
 
 | Register | Address | Size | Description |
 |----------|---------|------|-------------|
-| `HW_WATCHDOG` | `0x006F` | u8 | Watchdog — write `0x4E` to reset |
+| `HW_WATCHDOG` | `0x006F` | u8 | Watchdog clear (WDCR) — write `0x4E` (timeout ~0.68 s; expiry = console switched off) |
 | `WDMOD` | `0x006E` | u8 | Watchdog mode (IO900H.H). `0x14`, then `0xB1` into WDCR = disable. **NOT a cartridge /WE control.** Never write it around flash operations: clear WDCR instead (Storage §5.2b, rule 2) |
 | `HW_TRUN` | `0x0020` | u8 | Timer run control (bit0=TIM0, bit1=TIM1...) |
 | `HW_TREG0` | `0x0022` | u8 | Timer 0 reload value |
@@ -171,6 +171,7 @@ Both accept value `0x4E`. In practice use `0x006F` (SDK standard).
 | `HW_USR_ANSWER` | `0x6F86` | u8 | User response: bit 5 reserved = 0; bit 6 inactivity request = 0 by default; preserve bit 7 |
 | `HW_LANGUAGE` | `0x6F87` | u8 | System language |
 | `HW_OS_VERSION` | `0x6F91` | u8 | 0=NGP monochrome, !=0=NGPC color |
+| (BIOS colour setting) | `0x6F94` | u8 | Colour theme chosen in the BIOS setup menu (5 choices). The BIOS copies the ramp `0xFF50B5 + 16×choice` eight times into `0x6DD8` (its WORKING COPY, left by its last menu), then its interrupt copies it to `0x8380`, for a colour game as for a mono one. Read the setting at `0x6F94`, never at `0x6DD8` (reverse of the retail BIOS, 2026-12-15). |
 
 ### 3.4 Joypad bitmasks
 
@@ -240,10 +241,10 @@ Enable interrupts: `__asm("ei");`
 | `HW_WIN_X` | `0x8002` | u8 | Window origin X |
 | `HW_WIN_Y` | `0x8003` | u8 | Window origin Y |
 | `HW_WIN_W` | `0x8004` | u8 | Window width (max 160) |
-| `HW_WIN_H` | `0x8005` | u8 | Window height (max 152) |
+| `HW_WIN_H` | `0x8005` | u8 | Window height (max 152). ⚠️ The VBlank interrupt follows the window: it fires after line `WIN_Y + WIN_H` (capped at 152), so a short window brings VBlank earlier (measured) |
 | `HW_FRAME_RATE` | `0x8006` | u8 | **DO NOT MODIFY** (0xC6 at reset) |
 | `HW_RAS_H` | `0x8008` | u8 | Horizontal raster position (read-only) |
-| `HW_RAS_V` | `0x8009` | u8 | **Current raster line** (0-151 visible, 152+ VBlank) |
+| `HW_RAS_V` | `0x8009` | u8 | **Raster line** (0-151 visible, 152-198 VBlank). ⚠️ It counts the line the K2GE is **preparing**, one ahead of the line on screen: in the HBlank interrupt that precedes line N it already reads N (measured on console, 2026-12-16) |
 | `HW_STATUS` | `0x8010` | u8 | Bit7=CharOver, Bit6=VBlank (read-only) |
 | `HW_LCD_CTL` | `0x8012` | u8 | Bit7=LCD inversion, Bit2-0=border color |
 | `HW_GE_MODE` | `0x87E2` | u8 | **DO NOT MODIFY** (0=K2GE color) |
@@ -583,7 +584,7 @@ Hardware rules that cause non-obvious failures if violated.
 |---|------|-------------------------|
 | G1 | **NEVER mask VBlank (IRQ level 4)** | Power management broken — undefined behavior |
 | G2 | **NEVER use the HALT instruction** | Supply voltage unmanaged — unstable power |
-| G3 | **Watchdog 0x006F <- 0x4E every < 100 ms** | System reset |
+| G3 | **Watchdog 0x006F <- 0x4E every frame (timeout 2²²/fc ≈ 0.68 s, measured 0.675 s)** | The BIOS switches the console off (no reset) |
 | G4 | **Palette RAM = 16-bit access ONLY** | 8-bit access = undefined result |
 | G5 | **NEVER stop the prescaler timer** | Serial communication corrupted |
 | G6 | **VECT_FLASHERS broken for blocks 32-34** | Erase silently fails -> data corruption; use standalone AMD stubs (no system.lib) |
@@ -596,6 +597,9 @@ Hardware rules that cause non-obvious failures if violated.
 | G13 | **Resume requires the same cartridge** | Restored state incorrect / crash |
 | G14 | **IFF2-IFF0 high outside IRQ handler = FORBIDDEN** | Power management broken |
 | G15 | **Block 34 (0x1FC000-0x1FFFFF) = SYSTEM RESERVED** | Writing here = brick / undefined behavior |
+| G16 | **Never read-modify-write the interrupt-priority registers 0x70-0x7A** | Level bits are write-only: a read-back can set a level you never meant; restore with constants |
+| G17 | **Never execute the dummy opcodes 01H / 04H (or 1AH/1BH/3BH/3FH after a register prefix)** | Undefined-instruction interrupt → the BIOS switches the console off (measured) |
+| G18 | **A micro-DMA request ends a HALT** | A raster DMA running wakes `halt` on the next line: `halt` alone is not a VBlank wait (measured) |
 
 ---
 

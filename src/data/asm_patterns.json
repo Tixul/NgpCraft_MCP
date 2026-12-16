@@ -6,11 +6,11 @@
       "name": "function_prologue_safe",
       "context": "t900cc.py output (ngpc-safe, not CC900-equivalent)",
       "asm": [
-        "link XIY, 0          ; N=0 only; N>=5 is broken on silicon",
+        "link XIY, 0          ; or link XIY, -N (NEGATIVE). A POSITIVE N folds the frame onto the saved XIY (Toshiba ADD XSP,dd; HW 2026-12-15) -- not a silicon bug",
         "add XSP, -N          ; allocate locals (PERF-LAG-2: replaces N/2 × push WA)"
       ],
       "notes": [
-        "Use link XIY,0 max. For larger frames, do `link XIY,0` then `add XSP,-N` to allocate.",
+        "Never a positive frame size: link XIY,+N raises XSP over the saved XIY (see bug LINK_XIY_N_GE_5, hw_test_link_xiy 2026-12-15). `link XIY,-N` allocates N bytes in one instruction; `link XIY,0` then `add XSP,-N` is equivalent.",
         "add XSP, -N uses DF C8 imm32 encoding — same family as add XSP,N post-call (safe)."
       ]
     },

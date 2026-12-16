@@ -1,5 +1,52 @@
 # Changelog — ngpc_disasm
 
+## 2026-12-15
+
+### Changed (3, same day — console result)
+
+- **`link r, +N` is NOT a silicon bug.** ROM `hw_test_link_xiy` on a real NGPC
+  (2026-12-15): `link XIY,dd` with dd = -8 / 0 / +4 / +8 gives exactly Toshiba's
+  values (`PUSH r ; LD r,XSP ; ADD XSP,dd`). A positive frame size raises XSP
+  back over the saved register (past +4, over the caller's data); the old
+  "N>=5 broken on silicon" bisect ran positive sizes. The warning is now
+  `!SUSPECT positive frame …` on **any** register and **any** N > 0, and
+  suggests `link r, -N`. The prologue marker follows (and also recognises
+  negative frames).
+
+### Fixed (2, same day)
+
+- **`LINK` warning narrowed to `XIY`.** It fired on any register (`link XWA, 8`)
+  although the documented failure (`LINK_XIY_N_GE_5`) is about `XIY` only. The
+  text now reads `!BROKEN LINK XIY, N=…` and recalls Toshiba's definition
+  (`PUSH r ; LD r,XSP ; ADD XSP,dd`): a positive frame size raises XSP back over
+  the saved register, so the observed failure may be that sign.
+- MANUAL: `D8..DF` + `0xB8..0xBF` is `EX R, r` (Toshiba code map), not a
+  "silicon-broken gap"; shift-by-A `0xF8..0xFF` is not shown broken either.
+  Neither was ever flagged by the code.
+
+### Fixed
+
+- **Register group checked against the Toshiba code map** (TLCS-900/L1 catalogue,
+  appendix C p170 + appendix A size columns). Forms that do not exist at the
+  operand size no longer print as plausible instructions: `link A` / `unlk BC`
+  (long only), `daa BC` (byte only), `extz A` (word/long only), and on a long
+  register `cpl`, `neg`, `mul`/`div` (both forms), `djnz`, `scc`, `ex`,
+  `cp r,#3`, `andcf`…`stcf`, `res`/`set`/`chg`/`bit`/`tset`. In graphics data
+  the old decoder showed e.g. `EA 55` as `div XIY, XDE`; it is now a 2-byte `db`
+  flagged `!UNDEFINED`. Byte `mul`/`div` with an even `RR` / `rr` code
+  ("Specification not possible!") gets the same flag.
+
+### Added
+
+- `BS1F` / `BS1B A, r`, `MIRR r`, `MULA rr` (word), `PAA r` (word/long),
+  `MINC1/2/4` and `MDEC1/2/4 num, r` (the code stores `num - step`; shown as
+  `num`). Checked on the manual's examples: `DC 38 07 00` = `minc1 0x0008, IX`,
+  `DE 3E 7C 00` = `mdec4 0x0080, IZ`, `EE 14` = `paa XIZ`, `DC 19` = `mula XIX`.
+- `!UNDEFINED` annotation for the undefined first bytes (`01`, `04`, `1F`,
+  `50..57`, `C6`/`D6`/`E6`/`F6`) and register sub-ops `1A`, `1B`, `3B`, `3F`:
+  on silicon they raise INTUNDEF and the NGPC BIOS handler powers the console
+  off — measured on a real NGPC on 2026-12-15 for `01`, `04`, `C9 1A/1B/3B/3F`.
+
 ## 2026-11-03
 
 ### Fixed

@@ -503,10 +503,12 @@ interrupt mask.
 ⚠️ **The erase is not a constant.** 18 % between measurements, twice inside a single run.
 Design against the spread, never against the mean.
 
-⚠️ **The margin under the watchdog is a factor of two, not an order of magnitude.** The
-~100 ms watchdog is why the 8 KB block is the one to use — but 57.5 ms fits with far less
-room than the "5–15 ms" that older notes claimed. A 64 KB block does not fit at all, which
-is what took the console down in the first hardware trials.
+⚠️ **The watchdog is ~0.68 s, not the ~100 ms older notes gave** (2²²/fc with the BIOS
+setting, measured 0.675 s on a console; on expiry the BIOS switches the console off). The 8 KB
+block stays the one to use: 57.5 ms is far more than the "5–15 ms" older notes claimed, and a
+64 KB erase (441 ms) uses most of the watchdog period by itself — add the time since the last
+clear and the margin is gone. A 64 KB erase took the console down in the first hardware
+trials. Clear the watchdog inside the erase wait loop in every case.
 
 ⛔ **A program that CANNOT succeed never reports failure.** Asking a NOR cell to go back up
 — a slot reprogrammed without an erase first — draws **no DQ5**: verified with eight times
@@ -708,7 +710,7 @@ each one met in a shipped homebrew:
    console:** never write WDMOD; write `0x4E` to `0x6F` right before and right after each call;
    and put that write at the top of the erase stub's wait loop (listing below), so the
    watchdog is cleared however long the erase takes (57 ms measured on a cartridge against a
-   ~100 ms watchdog; a modern flash cart can be slower). The 115-byte write stub programs 512
+   ~0.68 s watchdog; a modern flash cart can be slower). The 115-byte write stub programs 512
    bytes in ~17 ms and only needs the clear before the call. A game that erases rarely (one
    erase every ~30 saves with append-only slots) can ship with this bug unseen; a game whose
    save fills a block erases on every save and meets it at once.

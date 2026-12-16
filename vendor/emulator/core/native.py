@@ -19,6 +19,7 @@ exactly one implementation of the machine.
 from __future__ import annotations
 
 import ctypes
+import os
 import sys
 from ctypes import (
     POINTER,
@@ -116,6 +117,10 @@ if getattr(sys, "frozen", False):
     _DEFAULT_DLL = Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent)) / "cpp" / "build" / _DLL_NAME
 else:
     _DEFAULT_DLL = Path(__file__).resolve().parent.parent / "cpp" / "build" / _DLL_NAME
+# A build kept apart from cpp/build (which other sessions may be using as their
+# reference): NGPCRAFT_CORE_DLL=<path to ngpc_core.dll>. Unset = the line above.
+if os.environ.get("NGPCRAFT_CORE_DLL"):
+    _DEFAULT_DLL = Path(os.environ["NGPCRAFT_CORE_DLL"])
 
 
 class NativeCoreUnavailable(RuntimeError):
@@ -131,7 +136,8 @@ class CpuState(Structure):
         ("alt_flags", c_uint8),
         ("iff_level", c_uint8),
         ("rfp", c_uint8),
-        ("_pad", c_uint8 * 2),
+        ("halted", c_uint8),          # 1 = parked on a HALT (CPU-708)
+        ("pc_hi", c_uint8),           # PC bits 24-31, kept by the 900/H (CPU-213)
         ("banks", (c_uint32 * NREG) * 4),
         ("cregs", c_uint32 * 64),
     ]
@@ -268,7 +274,7 @@ class AuxState(Structure):
         ("dac_left", c_uint8), ("dac_right", c_uint8),
         ("apu_main_residue", c_uint32),
         ("apu_step_fp", c_uint32),
-        ("_pad1", c_uint32),
+        ("wd_vint", c_uint32),     # watchdog counter (0-21), Vint raised (30), watchdog off (31)
         ("apu_chip_residue", c_uint64),
         # the timers that pace the sound CPU, and the pending-interrupt mask
         ("timer_count", c_uint32 * 4),
@@ -1062,7 +1068,7 @@ class NativeMachine:
 
         ⚠️ The defaults are DOCUMENTED, NOT MEASURED, and our documentation contradicts
         itself about the erase by a factor of a hundred. hw_test_flash_timing
-        (04_MY_PROJECTS) measures all three on the cartridge; its answer belongs here.
+        (a hardware probe ROM) measures all three on the cartridge; its answer belongs here.
         """
         self._lib.ngpc_set_flash_timing(self._h, int(program), int(erase_per_8k), int(fail))
 
@@ -1380,7 +1386,7 @@ class NativeMachine:
         so one number cannot price both: an LDIRW iteration moves TWO bytes, and charging
         it the byte figure sells a word copy at half price. Cool Boarders pinned the byte
         form at 14 and never constrained this one. The shell ships 18 (cfg.CART_LDIRW_COST),
-        measured on Bomberman's open-loop HiColor copier, where a block must cost exactly
+        measured on the reference open-loop HiColor copier, where a block must cost exactly
         8 scanlines and the tolerance is one cycle. See Machine::ldirw_cost.
         """
         fn = getattr(self._lib, "ngpc_set_ldirw_cost", None)

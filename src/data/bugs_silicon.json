@@ -109,27 +109,28 @@
   },
   {
    "id": "LINK_XIY_N_GE_5",
-   "opcode_pattern": "link XIY, N (N>=5)",
-   "title": "link XIY with frame size N >= 5 broken on silicon",
-   "category": "cpu_silicon",
-   "severity": "crash",
+   "opcode_pattern": "link XIY, N (N > 0)",
+   "title": "link r, +N (POSITIVE frame size) folds the frame onto the saved register: NOT a silicon bug (HW 2026-12-15)",
+   "category": "cpu_abi",
+   "severity": "corrupt",
    "symptoms": [
-    "Stack corruption after prologue",
-    "Parameters read from wrong offset",
-    "Hang on function entry"
+    "Saved XIY overwritten by the first pushes: unlk returns garbage in XIY",
+    "With N > 4: XSP ends ABOVE the entry stack, the caller's data / return address is overwritten",
+    "Crash or hang on function exit"
    ],
    "fixes": [
     {
-     "op": "link XIY, N for N >= 5",
-     "replacement": "Use link XIY, 0 (max safe), allocate locals via N/2 × push WA after the link"
+     "op": "link XIY, N with N > 0",
+     "replacement": "Use a NEGATIVE frame size: link XIY, -N reserves N bytes of locals (Toshiba: LINK r,dd = PUSH r ; LD r,XSP ; ADD XSP,dd). link XIY, 0 followed by pushes is also correct."
     }
    ],
    "notes": [
-    "N=0..4 work. N>=5 breaks. Hard silicon limit — not a prefix problem.",
-    "t900cc.py prologue emits link XIY,0 + N/2 × push WA to stay safe."
+    "HW 2026-12-15 (ROM hw_test_link_xiy, passes 4/6/8 identical): link XIY with dd = -8, 0, +4, +8 gives EXACTLY the Toshiba values, 0 deviation on all four. +4: the first push overwrites the saved XIY (unlk returns AAAA1111H). +8: XSP = S+4, the caller word at S is overwritten, unlk returns BBBB2222H.",
+    "The old belief 'N>=5 broken on silicon' (bisect z10 N=8 / z11 N=6 / z12 N=5 KO, z9 N=4 OK, 2026-03) tested POSITIVE frame sizes: the failures are this sign error of the old toolchain, not the CPU. N=1..4 also corrupts the saved register as soon as something is pushed.",
+    "ngpc_disasm.py warns on any link with a positive frame size (!SUSPECT), on every register."
    ],
    "validated_on_hw": true,
-   "validation_ref": "bisect z10(N=8)/z11(N=6)/z12(N=5) all KO, z9(N=4) OK"
+   "validation_ref": "hw_test_link_xiy (2026-12-15), supersedes bisect z9..z12 (2026-03)"
   },
   {
    "id": "PUSH_XSP_POSTDECREMENT",
@@ -144,7 +145,7 @@
    "fixes": [
     {
      "op": "push XIY; push XSP; pop XIY (classic frame setup)",
-     "replacement": "link XIY, 0 / unlk XIY (N=0 is safe, see LINK_XIY_N_GE_5)"
+     "replacement": "link XIY, 0 / unlk XIY (or a NEGATIVE frame size: link XIY, -N; see LINK_XIY_N_GE_5)"
     }
    ],
    "notes": [
@@ -639,7 +640,7 @@
    "notes": [
     "The earlier advice (clear first, save WDMOD, disable, restore the saved mode) was an untested hypothesis; the disable/re-enable pair itself is what switched consoles off.",
     "Rare erases hide it: append-only slots that erase once every ~30 saves can ship unseen; a save that fills a block erases on every save and meets it at once.",
-    "8 KB erase measured ~57 ms on a cartridge vs a ~100 ms watchdog; a modern flash cart can be slower -- clearing inside the wait loop makes the length irrelevant."
+    "8 KB erase measured ~57 ms on a cartridge vs a ~0.68 s watchdog (2^22/fc, measured 0.675 s on 2026-12-15); a modern flash cart can be slower -- clearing inside the wait loop makes the length irrelevant."
    ],
    "validated_on_hw": true,
    "validation_ref": "Console, 2026-10-17, modern flash cart: block erases with the watchdog switched off killed the console one erase in two; with WDMOD never written and the loop-clearing stub, repeated erases and the game's real save pass. Toshiba IO900H.H (SDK t900 CUSTOMIZ/C900_H); TMP95C061 datasheet section 3.13 (watchdog)"
@@ -714,6 +715,182 @@
    ],
    "validated_on_hw": true,
    "validation_ref": "Official Toshiba assembler encodings (asm900); cc900 -S output"
+  },
+  {
+   "id": "WATCHDOG_TIMEOUT_IS_0_68S_AND_POWERS_OFF",
+   "opcode_pattern": "ld (0x6F),0x4E",
+   "title": "Watchdog timeout is ~0.68 s (not ~100 ms) and expiry SWITCHES THE CONSOLE OFF (no reset)",
+   "category": "bios_behavior",
+   "severity": "crash",
+   "symptoms": [
+    "Console turns itself off about 0.7 s into a long loop, a hang or an assert screen",
+    "An emulator resets or keeps running where the console powers off"
+   ],
+   "root_cause": "The BIOS hands over with WDMOD = F0H (WDTE = 1, WDTP = 11): detection time 2^22/fc = 0.68 s at 6.144 MHz. Measured: ~8 050 raster lines = 0.675 s without a clear. The BIOS watchdog handler powers the console off; it does not restart the game. Work RAM survives.",
+   "affected_instructions": [
+    "any loop or wait that never writes 0x4E to WDCR (0x6F)"
+   ],
+   "fixes": [
+    {
+     "op": "keep the console alive",
+     "replacement": "ld (0x6F),0x4E every frame (VBlank ISR) and inside any loop that can run for a large fraction of a second; never write WDMOD (0x6E)"
+    }
+   ],
+   "notes": [
+    "Older docs said '~100 ms' and 'resets the console': both wrong."
+   ],
+   "validated_on_hw": true,
+   "validation_ref": "Console test ROMs, 2026-12-15 (repeated passes, identical results)."
+  },
+  {
+   "id": "INTERRUPT_FRAME_SR_AT_XSP_PC_AT_XSP_PLUS_2",
+   "opcode_pattern": "reti",
+   "title": "Interrupt stack frame: SR at (XSP), 32-bit PC at (XSP+2) -- PC is pushed FIRST, SR last",
+   "category": "cpu_silicon",
+   "severity": "silent_bug",
+   "symptoms": [
+    "ISR that reads the interrupted PC gets SR bytes",
+    "Hand-built frame + RETI returns to a wrong address"
+   ],
+   "root_cause": "Toshiba RETI: SR <- (XSP), PC <- (XSP+2), XSP += 6. Measured on a console: an ISR copying its own frame read 44 88 | 30 0D 20 00 = SR 8844H then PC 00200D30H. The retail BIOS vector dispatcher leaves the stack untouched, so (XSP) in a user ISR is the hardware frame.",
+   "affected_instructions": [
+    "ld xwa,(xsp+N) inside an ISR",
+    "hand-made frame followed by reti"
+   ],
+   "fixes": [
+    {
+     "op": "read the interrupted PC",
+     "replacement": "ld xwa,(xsp+2) on ISR entry (add what the handler pushed first); mask with 0x00FFFFFF"
+    }
+   ],
+   "notes": [
+    "Some emulators push the other way round (PC on top): normal games run, frame-reading code breaks."
+   ],
+   "validated_on_hw": true,
+   "validation_ref": "Console test ROMs, 2026-12-15 (repeated passes, identical results)."
+  },
+  {
+   "id": "DUMMY_OPCODES_01_04_POWER_OFF",
+   "opcode_pattern": "01 / 04 / C8+r 1A / 1B / 3B / 3F",
+   "title": "The 'dummy' opcodes 01H, 04H (and 1AH/1BH/3BH/3FH after a register prefix) raise the undefined-instruction interrupt: the BIOS powers the console off",
+   "category": "cpu_silicon",
+   "severity": "crash",
+   "symptoms": [
+    "Console switches off when execution runs into data or a mis-assembled byte"
+   ],
+   "root_cause": "900/L1 manual: 'Dummy instructions are assigned to codes 01H and 04H / 1AH, 1BH, 3BH, 3FH. Do not use them.' On the console they are not NOPs: the undefined-instruction handler of the BIOS (0xFF2305: DI, WDMOD = 14H, WDCR = B1H) switches the console off. Work RAM survives.",
+   "affected_instructions": [
+    "db 0x01",
+    "db 0x04",
+    "db 0xC9,0x1A (and 1B, 3B, 3F)"
+   ],
+   "fixes": [
+    {
+     "op": "never emit them",
+     "replacement": "a disassembly showing one of these in reachable code means a wrong instruction boundary"
+    }
+   ],
+   "notes": [],
+   "validated_on_hw": true,
+   "validation_ref": "Console test ROMs, 2026-12-15 (repeated passes, identical results)."
+  },
+  {
+   "id": "MICRO_DMA_REQUEST_ENDS_HALT",
+   "opcode_pattern": "halt",
+   "title": "A micro-DMA request wakes the CPU from HALT: with a raster DMA running, halt is not a VBlank wait",
+   "category": "cpu_silicon",
+   "severity": "silent_bug",
+   "symptoms": [
+    "Game logic runs many times per frame",
+    "halt-based vsync returns on the next scanline"
+   ],
+   "root_cause": "Measured: micro-DMA channel 0 on INTT0 (Timer 0 counting HBlank), HALT in RUN mode at line 2 -> the CPU resumed at line 3, not at VBlank. The datasheet says only INT0 can end HALT through a micro-DMA start; the console disagrees.",
+   "affected_instructions": [
+    "halt used as 'wait for VBlank'"
+   ],
+   "fixes": [
+    {
+     "op": "frame wait",
+     "replacement": "loop until the VBlank counter set by the ISR changes (halt inside the loop is fine)"
+    }
+   ],
+   "notes": [
+    "Any other interrupt (timer, serial, Z80) also ends a halt."
+   ],
+   "validated_on_hw": true,
+   "validation_ref": "Console test ROMs, 2026-12-15 (repeated passes, identical results)."
+  },
+  {
+   "id": "MICRO_DMA_BLOCKED_UNDER_DI",
+   "opcode_pattern": "di",
+   "title": "Micro-DMA does not run under DI (IFF = 7): the request is kept and served once after EI",
+   "category": "cpu_silicon",
+   "severity": "silent_bug",
+   "symptoms": [
+    "Raster effect frozen or shifted on the lines covered by a DI section"
+   ],
+   "root_cause": "Toshiba serves micro-DMA as a level-6 request, blocked when IFF = 7. Measured: 0 transfers over 100 lines under DI; right after EI one transfer for the pending request, then one per line (20 lines -> 21 transfers).",
+   "affected_instructions": [
+    "long di ... ei sections while a raster DMA is active"
+   ],
+   "fixes": [
+    {
+     "op": "raster + critical section",
+     "replacement": "keep DI sections short, or place them in VBlank; an ISR at level 6 blocks micro-DMA the same way"
+    }
+   ],
+   "notes": [],
+   "validated_on_hw": true,
+   "validation_ref": "Console test ROMs, 2026-12-15 (repeated passes, identical results)."
+  },
+  {
+   "id": "INT_PRIORITY_REGS_NO_READ_MODIFY_WRITE",
+   "opcode_pattern": "0x70-0x7A",
+   "title": "Interrupt-priority registers 0x70-0x7A: read-modify-write is prohibited (level bits are write-only)",
+   "category": "memory_layout",
+   "severity": "silent_bug",
+   "symptoms": [
+    "An interrupt source ends up at a level never programmed (even level 7, taken under DI)"
+   ],
+   "root_cause": "TMP95C061 datasheet: bit 7 / bit 3 (request flags) are R/W, the level bits 6-4 / 2-0 are write-only. `reg = read & mask` restores undefined level bits.",
+   "affected_instructions": [
+    "ld a,(0x73) / and a,... / ld (0x73),a",
+    "set/res on 0x70-0x7A"
+   ],
+   "fixes": [
+    {
+     "op": "restore a level",
+     "replacement": "write a constant (the BIOS leaves INTET01, INTES0, INTETC01 = 00H)"
+    }
+   ],
+   "notes": [
+    "Other write-only I/O registers read FFH on the console: B0CS-B3CS, BEXCS (68H-6CH), DREFCR (5AH), DMEMCR (5BH)."
+   ],
+   "validated_on_hw": true,
+   "validation_ref": "Console test ROMs, 2026-12-15 (repeated passes, identical results)."
+  },
+  {
+   "id": "VBLANK_IRQ_FOLLOWS_THE_WINDOW",
+   "opcode_pattern": "0x8003 / 0x8005",
+   "title": "The VBlank interrupt follows the window: it fires after line WIN_Y + WIN_H (capped at 152)",
+   "category": "memory_layout",
+   "severity": "silent_bug",
+   "symptoms": [
+    "VBlank comes early (and lasts longer) when a game shrinks the window"
+   ],
+   "root_cause": "SNK K2GE manual: Vint is generated after line WBA.V + WSI.V is drawn. Measured: WIN_Y = 0, WIN_H = 80 -> VBlank 71 lines earlier than with the full 152-line window.",
+   "affected_instructions": [
+    "writes to 0x8003 (WBA.V) / 0x8005 (WSI.V)"
+   ],
+   "fixes": [
+    {
+     "op": "partial window",
+     "replacement": "expect the VBlank ISR at line WIN_Y + WIN_H; do not assume line 152"
+    }
+   ],
+   "notes": [],
+   "validated_on_hw": true,
+   "validation_ref": "Console test ROMs, 2026-12-15 (repeated passes, identical results)."
   }
  ]
 }

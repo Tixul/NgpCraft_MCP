@@ -888,11 +888,12 @@ If both fail, the asset itself is corrupted or video init is wrong.
 
 ## 10. Known Bugs & Solutions
 
-**[ngpc_soam] Blank screen at startup / watchdog reset loop (hardware)**
-- Symptom: ROM boots, white screen, resets after ~100ms, repeats.
+**[ngpc_soam] Blank screen at startup / watchdog power-off (hardware)**
+- Symptom: ROM boots, white screen, then the console switches off ~0.7 s later (some
+  emulators reset and loop instead).
 - Root cause: `for (u8 i = 0; i < SPR_MAX * 4; i++)` with `SPR_MAX=64`
   gives limit 256. `u8` overflows `255->0` -> infinite loop in `isr_vblank()` ->
-  watchdog never fed -> hardware reset.
+  watchdog never fed -> the BIOS switches the console off.
 - Fix: use `u16 b` for the OAM loop counter (256 iterations minimum).
 - Rule: **never use `u8` for a loop counter if iteration count can reach 256.**
   Same family as `u16 y * SCR_MAP_W` overflow.
@@ -995,6 +996,22 @@ ngpc_gfx_set_palette(GFX_SCR1, 0u,
   `NGP_FAR` -> the address is truncated to 16 bits -> reads from wrong location.
 - Fix: always declare ROM asset pointers with `NGP_FAR`.
   Use Method B (direct VRAM blit macro) to isolate the issue.
+
+**Animated sprite garbled for one frame at every animation-frame change**
+- Symptom: on the exact frame where a character's animation frame changes, it shows with its tiles
+  mixed up (the old layout); all other frames are clean. Seen as a one-frame flicker.
+- Root cause: at VBlank the OAM prepared during the previous frame (OLD animation frame) is copied, and
+  THEN the tiles of the NEW animation frame are uploaded to the same tile slots. For one frame the old
+  layout is drawn with the new tiles. Posing "the only frame already uploaded" removes the blank frame
+  but not the garbled one.
+- Fix (either):
+  - upload the tiles of the frame that WILL be shown in the SAME VBlank as the OAM copy that describes
+    it (OAM built for frame N+1, its tiles uploaded right after the OAM flush of that VBlank); or
+  - double-buffer the tiles: two slot areas of N tiles; the new animation frame goes into the area that
+    is not displayed, the OAM switches to it on the next frame; the displayed area is never written.
+- Validation: compare every RENDERED frame (scanline by scanline), pixel by pixel, against the cells of
+  the sprite sheet (opaque pixels only; tolerate only the exact colours of objects that pass in front):
+  0 frame that matches no cell. Counting colours ("the orange pixels are there") does not see it.
 
 ---
 

@@ -1,3 +1,7 @@
+# ⛔ CŒUR PYTHON GELÉ (16/12/2026, accord de Tixul) : plus aucune correction ici.
+#   Les jeux tournent sur le cœur C++ (cpp/src) ; c'est lui qu'on corrige, contre les
+#   mesures console et la doc Toshiba. Ses tests sont exclus par défaut : voir
+#   tests/conftest.py (« python_gele », pytest --python-gele).
 """Stateful emulator session — drives execution forward for the UI.
 
 The CLI surface (step-exec, run-steps, etc.) is stateless: each call
@@ -135,12 +139,12 @@ class EmulatorSession:
     # in `RESET_STATE.md`.
     #
     # Sources :
-    # - `01_SDK/docs/NGPC_HW_QUICKREF.md §2 (MEMORY MAP)` documents
+    # - `NGPC_HW_QUICKREF.md §2 (MEMORY MAP)` documents
     #   `0x004000–0x006BFF` as 12 KB user RAM and
     #   `0x006C00–0x006FFF` as system-reserved. The BIOS places the
     #   user stack at the top of the user RAM, growing downward —
     #   so `XSP = 0x00006C00` is the canonical hand-off value.
-    # - `01_SDK/docs/ngpcspec.txt §INTERRUPT STATE` : *"The software
+    # - `ngpcspec.txt §INTERRUPT STATE` : *"The software
     #   starts up with interrupts prohibited (DI)"* → `iff_level = 7`
     #   (the TLCS-900/H "all maskable IRQs blocked" mask).
     # - Default register bank is 0 (`rfp = 0`) — the BIOS uses bank 3

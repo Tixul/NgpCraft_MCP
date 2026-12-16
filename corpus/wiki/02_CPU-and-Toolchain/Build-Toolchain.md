@@ -522,6 +522,35 @@ Met twice in one project: a map-row address (row 10 of a 32-wide map landed on r
 offset. **Rule:** write `(u16)` on any constant term that can exceed 255 in an expression that also
 contains a `u8`, or precompute the constant into a `u16` variable.
 
+### 8.1h A folded constant that fits in 8 bits is shifted on 8 bits
+
+```c
+u16 y;
+y = (96 + 4) << 4;          /* WRONG: 64, not 1600 */
+y = (96u + 4u) << 4;        /* WRONG as well: the u suffix does not help */
+y = (2 + 2) << 8;           /* WRONG: 0 */
+y = (u16)(96 + 4) << 4;     /* right: 1600 */
+y = (96 + 4) * 16;          /* right: 1600 */
+```
+
+No `u8` operand anywhere, and still: cc900 folds the parenthesised sub-expression and, when the folded
+value fits in 8 bits, performs the SHIFT on 8 bits. Checked with `cc900 -S -O3 -Nb2`, destination
+`unsigned int`:
+
+| Expression | Emitted value |
+|---|---|
+| `(96 + 4) << 4`, `(96u + 4u) << 4`, `(96 + 4) << 4u` | 64 |
+| `(50 * 2) << 4` | 64 |
+| `(2 + 2) << 8` | 0 |
+| `100 << 4`, `(100) << 4`, `4 << 8` | 1600, 1600, 1024 (right) |
+| `(96 + 4) * 16`, `(unsigned int)(96 + 4) << 4` | 1600 (right) |
+| `(300 + 4) << 1` | 608 (right: the sum does not fit in 8 bits) |
+
+This is the reverse case of "A folded constant above 255 is truncated when it meets a `u8`": there the
+constant is too big, here it is small enough to be treated as a byte. **Rule:** never left-shift a
+parenthesised constant sub-expression; write `(u16)(a + b) << n`, a multiplication, or the computed
+literal. Macros hide it (`(BASE + 1) << 5`): cast them too, and read the emitted constant in `cc900 -S`.
+
 ### 8.2 Linker Order: Sprites After Maps -> Wrong Bank
 
 **Symptom:** sprites are invisible (only 1 visible out of N), corrupted display for
@@ -606,6 +635,17 @@ grep -qi "error" build.log && { grep -i error build.log; exit 1; }
 ⚠️ Grepping for `Error` is a **floor, not a ceiling** — it catches this class and says
 nothing about a ROM that links cleanly and does not run. Whatever the build says, the
 ROM still has to be run.
+
+### 8.2d Growing const data moves every function — re-measure after an asset change
+
+The linker places the `far_const` section BEFORE `far_code`. Adding data — a bigger sprite sheet, a new
+table — therefore moves every function, with no source change. The code runs from the cartridge, where
+the cost of a loop depends on where it lands (see Measuring Performance, "What an instruction costs when
+the code runs from the cartridge"): a frame that ended one scanline before the limit dropped a frame
+after an asset-only delivery, and came back only after its hottest loop was made cheaper.
+
+**Rule:** re-run the frame bench after EVERY data change, not only after code changes; keep the list of
+the tightest frames (end-of-work scanline) and aim for more than one line of margin on the heaviest one.
 
 ### 8.3 RAM: Oversized Entity Pools
 
@@ -783,6 +823,8 @@ that work into a separate function called only where it is needed, then re-measu
 | Entity on path stuck and not moving | step_toward stops at `+/-step` without reaching exact target | Snap-to-target: return `diff` when `|diff| <= step` |
 | Enemies at wrong position before camera reaches them | Off-screen guard applies velocity to all | Freeze if `screen_x > 256` (ahead), drift only if `screen_x < -96` (behind) |
 | Works up to a value, then breaks | Expression computed on 8 bits — including `u8 + u8` | Cast every operand to `u16`; check with `cc900 -S` (§8.1b) |
+| A shifted constant comes out as 64 or 0 | Folded constant sub-expression that fits in 8 bits is shifted on 8 bits — even with `u` | `(u16)(a + b) << n` or a multiplication ("A folded constant that fits in 8 bits is shifted on 8 bits") |
+| A frame drops after an asset-only change | `const` data placed before the code: every function moved | Re-run the frame bench after every data change; keep more than one line of margin ("Growing const data moves every function") |
 | A whole effect silently zero | `int` constant expression above 32 767 folded | Two-step constant or `UL`; check the emitted value (§8.1c) |
 | Struct field one byte off | Array size rounded up to even | Diff RAM to locate fields; compile-time size assert (§8.1d) |
 | A header change has no effect | Makefile does not track headers | Delete objects; prove freshness by ROM bytes (§8.5b) |
@@ -979,7 +1021,7 @@ real NGPC silicon. Known broken opcodes explicitly avoided by codegen:
 | `adc W, B` with W > 0 (`CA 90`) | **Broken** | Loop count capped at 255 (W stays 0) |
 | `add A, C` (`CB 81`) — byte ALU add/adc/sub/sbc with C-register source | **Broken** (sub-op-specific — NOT the whole CB family) | Use `add A, L` (`CF 81`) via HL |
 | byte reg-reg MUL/DIV (`CB` prefix, sub-op `0x40..0x5F`; e.g. `CB 51` = `div A, C`) | **Safe** — HW-cleared on real NGPC 2026-07-08 (`hw_test_bytediv`: `div A,C` executes correctly, quotient/remainder OK). Parallels the word mul/div clearing (D8..DF, 2026-07-06). | Emit directly |
-| `link XIY, N` with N >= 5 | **Broken** | Frame capped at N <= 4, extra locals accessed via separate stack arithmetic |
+| `link XIY, N` with N > 0 (positive frame size) | **Frame folds back onto the saved XIY — NOT a silicon bug** (ROM `hw_test_link_xiy`, real NGPC 2026-12-15: dd = −8 / 0 / +4 / +8 give exactly Toshiba's values; `LINK r,dd` = `PUSH r ; LD r,XSP ; ADD XSP,dd`, so a positive dd raises XSP over the saved register, and past +4 over the caller's data). The old "N >= 5 broken" bisect ran positive sizes. | Use a negative frame: `link XIY, -N` (or `link XIY, 0` then pushes / `add XSP, -N`) |
 | `inc WA` (`D0 61`) | **Mis-encode, not silicon** — `D0` is a memory-addressing byte; `inc WA` reg-direct is `D8 61`. Codegen must not emit the `D0` form. | `ld BC, 1; add A, C; adc W, B`, or emit the reg-direct `D8 61` |
 | `srl/sll A, XDE` with A=0 | **Zeroes XDE** (not no-op) | `or A, L` guard (`CF E1`) before shift |
 | `D1..D7` standalone | **Safe** | Confirmed in CC900 production code |

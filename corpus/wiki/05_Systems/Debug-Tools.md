@@ -105,8 +105,8 @@ if available) and enters a blinking loop. The game does not continue.
 In **release builds:** `NGPC_ASSERT` is compiled out completely — zero cost.
 
 > Assertion failures loop indefinitely. This is intentional — it forces the developer
-> to notice the failure on screen. The watchdog will eventually reset the console,
-> but the fault screen should be visible long enough to read.
+> to notice the failure on screen. Clear the watchdog inside the fault loop: otherwise the
+> BIOS switches the console off ~0.68 s later, before anyone can read the screen.
 
 ---
 
@@ -138,7 +138,7 @@ python ngpc_native.py run GAME.ngc --bios bios.bin --frames 600 --json
 
 | finding | what it means | why a console cares |
 |---|---|---|
-| `watchdog-starved` | the watchdog counter ran out without being refreshed | the console resets, mid-anything |
+| `watchdog-starved` | the watchdog counter ran out without being refreshed | the BIOS switches the console off (~0.68 s), mid-anything |
 | `system-stack` | `XSP` crossed above `0x6C00` into the BIOS's own page | documented as a restart or a power-off |
 | `flash-busy-fetch` | **the CPU fetched an instruction out of a flash chip that was programming or erasing** | that chip answers status, not memory: the CPU is running status bits (STORAGE §5.0c) |
 

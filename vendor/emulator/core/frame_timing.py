@@ -1,3 +1,8 @@
+# ⛔ CŒUR PYTHON GELÉ (16/12/2026, accord de Tixul) : plus aucune correction ici.
+#   Les jeux tournent sur le cœur C++ (cpp/src) ; c'est lui qu'on corrige, contre les
+#   mesures console et la doc Toshiba. Ses tests sont exclus par défaut : voir
+#   tests/conftest.py (« python_gele », pytest --python-gele).
+#  Ses deux constantes (CYCLES_PER_SCANLINE, SCANLINES_PER_FRAME) restent lues par native_session.
 """NGPC frame / scanline timing model (M3 Phase 0).
 
 Foundational model for the M3 milestone: track the scanline counter
@@ -11,7 +16,7 @@ and `0x008010` exposes the BLNK bit driven by `in_vblank`. Phase 3.2
 adds IRQ delivery at VBlank/HBlank boundaries.
 
 Source for the scanline budget:
-- `01_SDK/docs/K2GETechRef.txt` § 4-7 Frame Rate Register + § 4-8
+- `K2GETechRef.txt` § 4-7 Frame Rate Register + § 4-8
   Raster Position Register
 - Hardware quote: "signal generation for the 0th line occurs at the
   beginning of line 198" → scanlines cycle 0..197 (198 total per
@@ -119,13 +124,13 @@ def advance_frame_state_by_cycles(
 
 # --- IRQ controller state model (Phase 3.2.2a) ---
 #
-# NGPC IRQ source → level mapping per `01_SDK/docs/NGPC_HW_QUICKREF.md`
+# NGPC IRQ source → level mapping per `NGPC_HW_QUICKREF.md`
 # § 4 "VECTEURS D'INTERRUPTION UTILISATEUR" and § 8 "MICRO DMA".
 
 # VBlank interrupt LEVEL.
 #
 # CORRECTED 2026-07-10 back to 4, on two authoritative sources that agree:
-#   * The official SNK SDK (`01_SDK/docs/SysPro.txt`, "USER PROGRAM INTERRUPT
+#   * The official SNK SDK (`SysPro.txt`, "USER PROGRAM INTERRUPT
 #     OPERATION VECTOR"): "It is forbidden to prohibit Vertical Blanking
 #     Interrupt (**Interrupt level 4**) because the operation has system
 #     involvement."
@@ -148,10 +153,15 @@ IRQ_LEVEL_VBLANK = 4
 # only raises VBlank when this is set (reference emulator: `ram[0x8000] & 0x80`).
 K2GE_CONTROL_ADDRESS = 0x008000
 K2GE_VBLANK_IRQ_ENABLE_BIT = 0x80
+# HI.E, the same register's bit 6 (K1GETechRef 3-4-4). With it clear the K2GE
+# produces NO H-INT pulse on TI0: confirmed on a colour console 2026-12-06 -- two
+# builds of one ROM differing only by 0x80 / 0xC0 in this register, and only the
+# 0xC0 one runs its HBlank-clocked Timer0 multiplexer.
+K2GE_HBLANK_IRQ_ENABLE_BIT = 0x40
 
 # --- USER PROGRAM INTERRUPT VECTOR TABLE (RAM), per the official SNK SDK ------
 #
-# `01_SDK/docs/SysPro.txt`: the BIOS chains every interrupt to a user handler
+# `SysPro.txt`: the BIOS chains every interrupt to a user handler
 # pointer stored in RAM at `0x6FB8 + index * 4`. This is where the long-standing
 # magic address 0x006FCC actually comes from: it is simply slot 5 (VBlank).
 #
@@ -525,8 +535,14 @@ class RasterController:
         self.pending_hint_pulses = 0
         return pulses
 
-    def tick(self, cycles: int) -> tuple[VBlankTransition, ...]:
-        """Advance the raster by `cycles` and report the VBlank edges crossed."""
+    def tick(
+        self, cycles: int, *, hint_enabled: bool = True
+    ) -> tuple[VBlankTransition, ...]:
+        """Advance the raster by `cycles` and report the VBlank edges crossed.
+
+        `hint_enabled` is HI.E (0x8000 bit 6): clear, no NEW H-INT pulse is
+        produced. Pulses already produced stay pending -- turning the source off
+        does not take back an edge the pin already made."""
         if cycles <= 0:
             return ()
         self.cycle_residue += cycles
@@ -536,7 +552,9 @@ class RasterController:
         start = self.frame_state.scanline
         for k in range(1, scanlines + 1):
             line = (start + k) % SCANLINES_PER_FRAME
-            if line == SCANLINES_PER_FRAME - 1 or line <= VISIBLE_SCANLINES - 2:
+            if hint_enabled and (
+                line == SCANLINES_PER_FRAME - 1 or line <= VISIBLE_SCANLINES - 2
+            ):
                 self.pending_hint_pulses += 1
         transitions = detect_vblank_transitions(self.frame_state, scanlines)
         self.frame_state = advance_scanlines(self.frame_state, scanlines)

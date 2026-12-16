@@ -1,7 +1,11 @@
+# ⛔ CŒUR PYTHON GELÉ (16/12/2026, accord de Tixul) : plus aucune correction ici.
+#   Les jeux tournent sur le cœur C++ (cpp/src) ; c'est lui qu'on corrige, contre les
+#   mesures console et la doc Toshiba. Ses tests sont exclus par défaut : voir
+#   tests/conftest.py (« python_gele », pytest --python-gele).
 """TMP95C061 8-bit timers 0..3.
 
 Transcribed from the Toshiba TMP95C061 datasheet and the official SNK SDK
-(`01_SDK/docs/8Bit.txt`). Nothing here is guessed.
+(`8Bit.txt`). Nothing here is guessed.
 
 Registers (SDK 8Bit.txt + datasheet):
     TRUN   (0x0020)  bit n = run timer n; bit 7 = PRRUN (prescaler run)

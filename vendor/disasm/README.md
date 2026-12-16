@@ -16,7 +16,7 @@ Implements the full TLCS-900/L1 instruction set from the official Toshiba TMP95C
 - **NGPC hardware register annotations** — joypad, VBlank vector, watchdog, K2GE, sprite VRAM, scroll planes, tile RAM
 - **BIOS SWI names** — `swi 1` → `BIOS_CLOCKGEARSET`, `swi 5` → `BIOS_SYSFONTSET`, etc.
 - **DMA LDC register names** — `DMAC0`, `DMAS0`, `DMAD0`, `DMAM1`…
-- **Broken opcode detection** — `CB` byte-ALU sub-ops (`add A, C` and friends — but **not** the byte mul/div sub-ops `CB 0x40..0x5F`, e.g. `CB 51` = `div A, C`, which are HW-cleared per `hw_test_bytediv` 2026-07-08), `LINK XIY, N≥5`, and `adc W, B` (silent wrong result when W>0) all flagged `; !BROKEN <reason — fix>` inline. The CB and `adc W, B` flags were wired up in 2026-04 to match the README's claims. (`D0..D7` is **not** flagged: it is the word memory-addressing family plus the `D7` extended-register escape, decoded normally since 2026-11-03 — e.g. `D2 AF 4D 00 61` = `incw 1, (0x004DAF)`. The word register-direct prefix is `D8..DF`.)
+- **Broken opcode detection** — `CB` byte-ALU sub-ops (`add A, C` and friends — but **not** the byte mul/div sub-ops `CB 0x40..0x5F`, e.g. `CB 51` = `div A, C`, which are HW-cleared per `hw_test_bytediv` 2026-07-08), `link r, +N` (a positive frame size folds the frame onto the saved register — HW-confirmed 2026-12-15, not a silicon bug), and `adc W, B` (silent wrong result when W>0) all flagged `; !BROKEN <reason — fix>` inline. The CB and `adc W, B` flags were wired up in 2026-04 to match the README's claims. (`D0..D7` is **not** flagged: it is the word memory-addressing family plus the `D7` extended-register escape, decoded normally since 2026-11-03 — e.g. `D2 AF 4D 00 61` = `incw 1, (0x004DAF)`. The word register-direct prefix is `D8..DF`.)
 - **Two-pass label resolution** — `entry_point:`, `sub_2XXXXX:` (call targets), `loc_2XXXXX:` (jump targets) with `; -> sub_XXXXXX` cross-references on every call/jump
 - **Auto ROM header parsing** — detects title, entry point, color/mono, software ID from the 64-byte SNK header
 
@@ -113,7 +113,7 @@ a non-zero exit code: missing ROM (`1`), permission denied (`1`), bad hex
 | Load immediate | `LD R8/R16/R32, #imm` |
 | Stack | `PUSH`/`POP` R16/R32 |
 | Branches | `JR cc, d8`, `JRL cc, d16`, `CALR d16`, `DJNZ`, `SCC` |
-| C8+zz+r ALU | `ADD`, `ADC`, `SUB`, `SBC`, `AND`, `XOR`, `OR`, `CP`, `LD`, `INC`, `DEC`, `CPL`, `NEG`, `EXTZ`, `EXTS`, `DAA` |
+| C8+zz+r ALU | `ADD`, `ADC`, `SUB`, `SBC`, `AND`, `XOR`, `OR`, `CP`, `LD`, `INC`, `DEC`, `CPL`, `NEG`, `EXTZ`, `EXTS`, `DAA`, `PAA`, `MIRR`, `BS1F`, `BS1B`, `MINC1/2/4`, `MDEC1/2/4`, `MULA` |
 | E8+r special | `LINK`, `UNLK`, `EXTZ`, `EXTS` |
 | Indirect loads | `LD R, (r32)`, `LD R, (r32+d8)`, `LD R, (abs8/16/24)`, `LD R, (-r32)`, `LD R, (r32+)` |
 | Indirect stores | `LD (r32+d8), R`, `LD (abs16/24), R`, `LD (mem), #imm` |
@@ -124,6 +124,7 @@ a non-zero exit code: missing ROM (`1`), permission denied (`1`), bad hex
 | Multiply/Divide | `MUL`, `MULS`, `DIV`, `DIVS` (register and immediate forms) |
 | LDC | `LDC cr, r` / `LDC r, cr` with DMA register names (`DMAC0`, `DMAS0`…) |
 | RLD/RRD | Rotate digit through accumulator |
+| Undefined codes | Each register sub-op is checked against the operand sizes of the Toshiba code map; undefined codes are flagged `!UNDEFINED` (on silicon: INTUNDEF, the BIOS powers the console off — measured 2026-12-15) |
 
 ---
 
