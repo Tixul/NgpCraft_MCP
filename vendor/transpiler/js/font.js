@@ -1,4 +1,4 @@
-// 8x8 ASCII font — baked at build time by sync_font.py.
+// 8x8 system font, 256 codes — baked at build time by sync_font.py.
 //
 // The byte data lives in js/font_data.js as hex strings. We parse each entry
 // once into a Uint8Array of 16 bytes matching the NGPC 2bpp packed tile layout
@@ -6,14 +6,17 @@
 // for background (transparent on scroll planes per K2GE) — same as the real
 // BIOS, which ngpc_load_sysfont() calls with ra3 = 3 (low nibble = ink).
 //
-// On real hardware the BIOS SYSFONTSET loads a proprietary font we can't
-// redistribute; our substitute is rendered from Liberation Mono at 8px. The
-// API contract — `ngpc_load_sysfont` writes ASCII glyphs to tile RAM with
-// tile index == ASCII code — is identical to the template's `ngpc_text.c`.
+// On real hardware the BIOS SYSFONTSET loads SNK's font, which we can't
+// redistribute. Ours is the clean-room font of the NgpCraft emulator's HLE
+// BIOS, drawn by hand (same 256 codes: ASCII, katakana 0xA1..0xDF, hiragana,
+// arrows, gauges; 0x1C..0x1F, SNK's logo, left blank). The contract is the
+// BIOS one: all 256 tiles written, tile index == character code.
 
 const NGPC_Font = (() => {
   const ASCII_MIN = 0x20;
   const ASCII_MAX = 0x7F;
+  const KANA_MIN = 0xA1;   // half-width katakana, JIS X 0201 order
+  const KANA_MAX = 0xDF;
 
   // Cache the parsed tiles so we only hex-decode once per page load.
   let cache = null;
@@ -31,7 +34,7 @@ const NGPC_Font = (() => {
     return cache;
   }
 
-  return { get, ASCII_MIN, ASCII_MAX };
+  return { get, ASCII_MIN, ASCII_MAX, KANA_MIN, KANA_MAX };
 })();
 
 // Expose to globalThis so non-browser hosts (Node vm, Workers, electron) can

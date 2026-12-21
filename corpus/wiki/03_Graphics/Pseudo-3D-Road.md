@@ -1122,3 +1122,6 @@ comes out of that margin.
   debug a raster effect
 - [Tilemaps and Scrolling](Tilemaps-and-Scrolling.md) — the plane registers being written
 - [DMA](DMA.md) — driving the per-line table at zero CPU cost per line
+- [Z80 Coprocessor](../07_Advanced-Techniques/Z80-Coprocessor.md) — Light masks, path finding, bullets and an arcade road computed by the sound CPU, with music.
+- [Real-Time Rendering](../07_Advanced-Techniques/Realtime-Rendering.md) — Sprite rotation and scaling, a mode 7 floor at 60 fps, filled polygons without drawing a pixel.
+- [Voxel Terrain](../07_Advanced-Techniques/Voxel-Terrain.md) — Flying over a relief: cheap rays, frame-rate control, objects, readability, textured and oblique versions.

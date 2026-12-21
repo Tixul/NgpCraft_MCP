@@ -88,6 +88,20 @@ the machine and the techniques, not any single game or project.
   Translating an existing game: making room on a second chip, finding and re-inserting
   text, fonts, graphics, and proving nothing else changed.
 
+## Advanced Techniques
+
+Results of about fifty experiments that push the hardware, each with its proof status.
+
+- **[Overview](07_Advanced-Techniques/Overview.md)** — What runs on a real console, what is emulator only, costs, resource map, rules for combining, failed ideas, credits.
+- **[Per-Line DMA](07_Advanced-Techniques/Per-Line-DMA.md)** — Two register flows per scanline without CPU: gradients, free-form window mask, priority, latching.
+- **[More Colours](07_Advanced-Techniques/More-Colours.md)** — Second plane as a colour layer, palette bands (also with vertical scrolling), alternating images.
+- **[Real-Time Rendering](07_Advanced-Techniques/Realtime-Rendering.md)** — Sprite rotation and scaling, a mode 7 floor at 60 fps, filled polygons without drawing a pixel.
+- **[Voxel Terrain](07_Advanced-Techniques/Voxel-Terrain.md)** — Flying over a relief: cheap rays, frame-rate control, objects, readability, textured and oblique versions.
+- **[Z80 Coprocessor](07_Advanced-Techniques/Z80-Coprocessor.md)** — Light masks, path finding, bullets and an arcade road computed by the sound CPU, with music.
+- **[Sampled Audio Mixer](07_Advanced-Techniques/Sampled-Audio-Mixer.md)** — Five stereo sample voices plus PSG music.
+- **[Sprites Beyond 64](07_Advanced-Techniques/Sprites-Beyond-64.md)** — Recycling OAM entries and palettes, moving chain roots, software sprites.
+- **[CPU and Memory Techniques](07_Advanced-Techniques/CPU-and-Memory-Techniques.md)** — Hot code in RAM, overlays, collision scheduling, tile compression, compiler and assembly traps.
+
 ---
 
 ## Quick start by task
@@ -104,4 +118,5 @@ the machine and the techniques, not any single game or project.
 | Link two consoles (multiplayer) | [Link Cable](05_Systems/Link-Cable.md) |
 | Do a raster / HUD split | [Effects and Raster](03_Graphics/Effects-and-Raster.md) |
 | Build a forward-view racer road | [Pseudo-3D Road](03_Graphics/Pseudo-3D-Road.md) |
+| Go beyond the usual limits (colours, sprites, 3D, sampled sound) | [Advanced Techniques](07_Advanced-Techniques/Overview.md) |
 | Make an optimization that actually measures | [Measuring Performance](05_Systems/Measuring-Performance.md) · [TLCS-900/H Reference §37](02_CPU-and-Toolchain/TLCS900-Reference.md) |

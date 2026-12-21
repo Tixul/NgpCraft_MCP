@@ -66,6 +66,7 @@ Sources: t900as.py (encoder), TMP95C061BFG datasheet (Toshiba, ALT00146),
 """
 
 import sys, os, re, argparse
+from collections import ChainMap
 
 ROM_BASE    = 0x200000
 HEADER_SIZE = 64
@@ -132,11 +133,12 @@ def _rcode_name(code, sz):
     else:
         grp, pos, pre, suf = (code & 0x0F) >> 2, code & 3, 'R', str(code >> 4)
     if sz == 'b':
-        return f'{pre}{_RCODE_BYTE[grp][pos]}{suf}'
+        name = _RCODE_BYTE[grp][pos]
+        return f'{"" if name.startswith("Q") else pre}{name}{suf}'   # asm900: RA0, QA0
     if sz == 'w':
         if pos & 1:
             return None
-        return f'{pre}{"Q" if pos == 2 else ""}{R16[grp]}{suf}'
+        return f'{"Q" if pos == 2 else pre}{R16[grp]}{suf}'          # asm900: RWA3, QWA3
     if pos:
         return None
     return f'{R32[grp]}{suf}' if pre == '' else f'{R32[grp]}{suf}'
@@ -218,20 +220,26 @@ CR_NAMES = {
     0x30: 'INTNEST',
 }
 
-# SWI function names
-SWI_NAMES = {
-    0: 'BIOS_SHUTDOWN',
-    1: 'BIOS_CLOCKGEARSET',
-    2: 'BIOS_RTCGET',
-    5: 'BIOS_SYSFONTSET',
-    6: 'BIOS_FLASHWRITE',
-    8: 'BIOS_FLASHERS',
-    9: 'BIOS_ALARMSET',
+# BIOS functions, by vector number. A game reaches one either with `swi 1` and
+# the number in RW3, or through the table at 0xFFFE00 + 4*n (the swi 1 handler
+# uses the same table). Names as in SNK's headers.
+BIOS_FUNCS = {
+    0: 'BIOS_SHUTDOWN', 1: 'BIOS_CLOCKGEARSET', 2: 'BIOS_RTCGET', 4: 'BIOS_INTLVSET',
+    5: 'BIOS_SYSFONTSET', 6: 'BIOS_FLASHWRITE', 7: 'BIOS_FLASHALLERS',
+    8: 'BIOS_FLASHERS', 9: 'BIOS_ALARMSET', 11: 'BIOS_ALARMDOWNSET',
+    13: 'BIOS_FLASHPROTECT', 14: 'BIOS_GEMODESET', 16: 'BIOS_COMINIT',
+    17: 'BIOS_COMSENDSTART', 18: 'BIOS_COMRECIVESTART', 19: 'BIOS_COMCREATEDATA',
+    20: 'BIOS_COMGETDATA', 21: 'BIOS_COMONRTS', 22: 'BIOS_COMOFFRTS',
+    23: 'BIOS_COMSENDSTATUS', 24: 'BIOS_COMRECIVESTATUS',
+    25: 'BIOS_COMCREATEBUFDATA', 26: 'BIOS_COMGETBUFDATA',
 }
 
 # ============================================================
 # Address annotation helpers
 # ============================================================
+
+# Symbols read from a linker map (--map): addr -> name. Hardware names win.
+USER_SYMBOLS = {}
 
 def annotate_addr(addr):
     """Return symbolic name for a known address, or None."""
@@ -239,6 +247,11 @@ def annotate_addr(addr):
         return HW_IO[addr]
     if addr in HW_MEM:
         return HW_MEM[addr]
+    if addr in USER_SYMBOLS:
+        return USER_SYMBOLS[addr]
+    if 0xFFFE00 <= addr < 0xFFFE00 + 4 * 27 and addr % 4 == 0 \
+            and (addr - 0xFFFE00) // 4 in BIOS_FUNCS:
+        return f'BIOS vector {BIOS_FUNCS[(addr - 0xFFFE00) // 4]}'
     if addr == 0xFFFE00:
         return 'BIOS_VECTOR_TABLE'
     if 0xFF0000 <= addr <= 0xFFFFFF:
@@ -254,11 +267,9 @@ def fmt_addr(addr):
     return s
 
 def fmt_mem(addr, size_hint=''):
-    """Format memory operand (addr) with annotation."""
-    name = annotate_addr(addr)
-    if name:
-        return f'({name})', f'= 0x{addr:04X}'
-    return f'(0x{addr:04X})', None
+    """16-bit absolute memory operand: the address stays in the operand (asm900
+    can re-assemble it), its name, if known, is returned for the comment."""
+    return f'(0x{addr:04X})', annotate_addr(addr)
 
 # ============================================================
 # Byte-level helpers
@@ -331,8 +342,8 @@ def decode_fixed(data, pos, cur_addr, base):
         if not _safe(data, pos, 3): return None
         n8, imm8 = data[pos+1], data[pos+2]
         nm = annotate_addr(n8)
-        op1 = f'({nm})' if nm else f'(0x{n8:02X})'
-        return (3, 'ldb', f'{op1}, 0x{imm8:02X}', refs, warn)
+        op1 = f'(0x{n8:02X})'
+        return (3, 'ldb', f'{op1}, 0x{imm8:02X}' + (f'  ; {nm}' if nm else ''), refs, warn)
 
     if b == 0x09:
         if not _safe(data, pos, 2): return None
@@ -344,8 +355,8 @@ def decode_fixed(data, pos, cur_addr, base):
         n8 = data[pos+1]
         imm16 = u16(data, pos+2)
         nm = annotate_addr(n8)
-        op1 = f'({nm})' if nm else f'(0x{n8:02X})'
-        return (4, 'ldw', f'{op1}, 0x{imm16:04X}', refs, warn)
+        op1 = f'(0x{n8:02X})'
+        return (4, 'ldw', f'{op1}, 0x{imm16:04X}' + (f'  ; {nm}' if nm else ''), refs, warn)
 
     if b == 0x0B:
         if not _safe(data, pos, 3): return None
@@ -455,15 +466,15 @@ def decode_fixed(data, pos, cur_addr, base):
         n8  = data[pos+2]
         imm = data[pos+4]
         nm = annotate_addr(n8)
-        op1 = f'({nm})' if nm else f'(0x{n8:02X})'
-        return (6, 'ldx', f'{op1}, 0x{imm:02X}', refs, warn)
+        op1 = f'(0x{n8:02X})'
+        return (6, 'ldx', f'{op1}, 0x{imm:02X}' + (f'  ; {nm}' if nm else ''), refs, warn)
 
     if 0xF8 <= b <= 0xFF:
         # SWI n
         n = b & 0x07
-        nm = SWI_NAMES.get(n, '')
         s = str(n)
-        if nm: s += f'  ; {nm}'
+        if n == 1:
+            s += '  ; BIOS call (function number in RW3)'
         return (1, 'swi', s, refs, warn)
 
     # 0x02: PUSH SR, 0x03: POP SR, 0x05: HALT
@@ -517,7 +528,7 @@ def decode_xx(data, pos, cur_addr, base):
         imm = u32(data, pos+1)
         nm = annotate_addr(imm)
         s = f'0x{imm:08X}'
-        if nm: s = f'{nm}  ; 0x{imm:08X}'
+        if nm: s += f'  ; {nm}'
         # Check if this looks like a ROM pointer
         if ROM_BASE <= imm <= 0x3FFFFF:
             refs.append((imm, 'data'))
@@ -600,9 +611,11 @@ def _zz_regs(b):
       E8..EF → ('l', R32[r], False)       lword register (R32, XWA…XSP), safe
       C7     → ('b', None,   False)       extended bank-reg prefix, r=None sentinel
 
-    Confirmed broken instructions on NGPC silicon (validated bisect 2026-03-22):
-      CB xx → byte ALU using R8[3] = C as source. Example: `add A, C` = CB 81
-              hangs in an infinite loop. Fix: route through HL — `add A, L` = CF 81.
+    Instructions once believed broken on NGPC silicon (bisect 2026-03-22):
+      CB xx → byte ALU using R8[3] = C as source. `add A, C` = CB 81 was blamed
+              for a hang, but retail Puyo Pop (12 sites) and Metal Slug 1st
+              Mission (5 sites) execute CB 81 (emulator coverage 2026-12-19), so
+              the hang had another cause. Untested sub-ops stay !SUSPECT.
               NUANCE (hw_test_bytediv, real NGPC 2026-07-08): this is SUB-OP-SPECIFIC.
               Byte MUL/DIV with C source (CB sub-op 0x40..0x5F; `CB 51` = `div A, C`)
               EXECUTES and is CORRECT — it is NOT broken (used by retail mr_robot).
@@ -711,15 +724,27 @@ def decode_zz_r(data, pos, cur_addr, base, reg_override=None, wide_override=None
     refs = []
     # Silicon warnings — differentiated per sub-op.
     # Confirmed broken (validated via hardware bisect, see notes mémoire):
-    #   CB 81 = add A, C        → confirmed hang (bisect_j8z13 2026-03-22)
     #   CA 90 = adc W, B (W>0)  → confirmed silicon fault
+    # (CB 81 = add A, C was listed here after bisect_j8z13 2026-03-22, but
+    # retail Puyo Pop executes it at 12 sites, e.g. 0x201086, and Metal Slug
+    # 1st Mission at 5, e.g. 0x244AE6 — native core coverage 2026-12-19. A
+    # sold game cannot hang on it, so the bisect hang had another cause.)
     # (The old "D0 06 = cpl WA / D0 C8 = add WA,imm" hangs were bytes our own
     # toolchain mis-encoded: D0 is a word MEMORY mode, so the CPU ran a
     # different, malformed instruction. Not a silicon fault — HW 2026-07-03.)
     # Other CB xx sub-ops are in the same "suspect family" but
     # NOT individually tested as broken (example: CB 1C = djnz C, 121
     # occurrences in Densha de Go! 2 which boots and runs).
-    _CB_CONFIRMED_SUBOPS = {0x81: 'add A,C'}
+    _CB_CONFIRMED_SUBOPS = {}
+    # EXECUTED BY SHIPPED GAMES, real BIOS, native core with instruction
+    # coverage (2026-12-19): Dark Arms - Beast Buster 1999 (USA), Puyo Pop (USA)
+    # and Metal Slug 1st Mission (USA). A sub-op that hung the CPU could not
+    # run inside a retail game, so these lose the !SUSPECT flag.
+    _CB_RETAIL_EXECUTED = {0x04, 0x05, 0x0A, 0x1C, 0x31, 0x33, 0x60, 0x61, 0x62,
+                           0x64, 0x69, 0x6E, 0x81, 0x83, 0x89, 0x8A, 0x8D, 0x8E,
+                           0x8F, 0xA1, 0xA2, 0xA3, 0xC8, 0xCA, 0xCC, 0xCD, 0xCF,
+                           0xD8, 0xD9, 0xDA, 0xDB, 0xDC, 0xDE, 0xDF, 0xE5, 0xEE,
+                           0xEF, 0xF1, 0xF2, 0xF4, 0xF7, 0xFE}
 
     if broken:
         if 0x40 <= c <= 0x5F:
@@ -728,12 +753,14 @@ def decode_zz_r(data, pos, cur_addr, base, reg_override=None, wide_override=None
             # hardware, used by retail mr_robot. Only the other CB sub-ops hang.
             warn = None
         else:
-            if c in _CB_CONFIRMED_SUBOPS:
+            if c in _CB_RETAIL_EXECUTED:
+                warn = None
+            elif c in _CB_CONFIRMED_SUBOPS:
                 warn = (f'!BROKEN {_CB_CONFIRMED_SUBOPS[c]} '
                         f'(CB {c:02X}) confirmed silicon hang — use CF (L-source) instead')
             else:
                 warn = (f'!SUSPECT CB {c:02X} (byte ALU C-source family; '
-                        f'only `add A,C` = CB 81 is confirmed broken — '
+                        f'CB 81 and 41 other sub-ops run in retail games — '
                         f'this sub-op is untested)')
     else:
         warn = None
@@ -1239,28 +1266,10 @@ def decode_zz_mem(data, pos, cur_addr, base):
             if anm: s += f'  ; {anm}'
             return (4, 'ld', s, refs, warn)
 
-    # ============================================================
-    # Post-increment store — C5 r32 (0x40+R8)
-    # Encoding: [0xC5, r32_idx, 0x40+R8_idx]
-    # ============================================================
-    if b == 0xC5:
-        if not _safe(data, pos, 3): return None
-        r32_idx = data[pos+1]
-        op = data[pos+2]
-        if r32_idx <= 7 and 0x40 <= op <= 0x47:
-            r8_idx = op & 0x07
-            return (3, 'ld', f'({R32[r32_idx]}+), {R8[r8_idx]}', refs, warn)
-
-    # ============================================================
-    # Post-increment load — 0x80 0x15 r32 (0x20+R8)
-    # Our toolchain: [0x80, 0x15, r32_idx, 0x20+r8_idx]
-    # ============================================================
-    if b == 0x80 and _safe(data, pos, 4) and data[pos+1] == 0x15:
-        r32_idx = data[pos+2]
-        op = data[pos+3]
-        if r32_idx <= 7 and 0x20 <= op <= 0x27:
-            r8_idx = op & 0x07
-            return (4, 'ld', f'{R8[r8_idx]}, ({R32[r32_idx]}+)', refs, warn)
+    # (2026-12-19) Two old shortcuts were removed here: `C5 r 40+R` read as a
+    # post-increment store and `80 15 r 20+R` as a post-increment load. Neither is
+    # a Toshiba encoding: `C5 0A 43` is `mul BC,(XDE0+:4)`, and `80 15` is no
+    # instruction. The general decoder below handles both.
 
     # ============================================================
     # General fallback using _retmem_info — covers all other mem modes
@@ -1274,7 +1283,7 @@ def decode_zz_mem(data, pos, cur_addr, base):
     op = data[pos + n]
     ann = ''
     if addr_val is not None:
-        _, anm = fmt_mem(addr_val)
+        anm = annotate_addr(addr_val)
         if anm: ann = f'  ; {anm}'
 
     # Select register set from zz
@@ -1316,8 +1325,8 @@ def decode_zz_mem(data, pos, cur_addr, base):
     if op == 0x04:
         return (n+1, 'push' + sfx, f'{mem_str}{ann}', refs, warn)
     # RLD/RRD [A], (mem) — 0x06/0x07
-    if op == 0x06 and zz == 0: return (n+1, 'rld', f'[A], {mem_str}{ann}', refs, warn)
-    if op == 0x07 and zz == 0: return (n+1, 'rrd', f'[A], {mem_str}{ann}', refs, warn)
+    if op == 0x06 and zz == 0: return (n+1, 'rld', f'A, {mem_str}{ann}', refs, warn)
+    if op == 0x07 and zz == 0: return (n+1, 'rrd', f'A, {mem_str}{ann}', refs, warn)
     # Rotates/shifts (mem) — 0x78..0x7F
     shift_mem = {0x78:'rlc',0x79:'rrc',0x7A:'rl',0x7B:'rr',
                  0x7C:'sla',0x7D:'sra',0x7E:'sll',0x7F:'srl'}
@@ -1430,8 +1439,9 @@ def _retmem_info(data, pos, mem):
         elif mode == 0x01:               # (r32+d16) — displacement 16
             if not _safe(data, pos, 4): return (None, None, None)
             d = s16(data, pos+2)
-            sign = '+' if d >= 0 else ''
-            return (4, f'({_rcode_r32_name(b2)}{sign}{d})', None)
+            # hex on 4 digits: the width tells the d16 form apart from the d8 one
+            disp = f'+0x{d:04X}' if d >= 0 else f'-0x{-d:04X}'
+            return (4, f'({_rcode_r32_name(b2)}{disp})', None)
         elif b2 in (0x03, 0x07):         # (r32+r8) / (r32+r16)
             if not _safe(data, pos, 4): return (None, None, None)
             base = _rcode_r32_name(data[pos+2])
@@ -1440,15 +1450,19 @@ def _retmem_info(data, pos, mem):
             return (4, f'({base}+{idx})', None)
         return (None, None, None)
 
-    # mem 20 — ARI_PD: pre-decrement (-r32)
-    elif mem == 20:
+    # mem 20 / 21 — ARI_PD / ARI_PI: pre-decrement (-r32) / post-increment (r32+)
+    #   Second byte `rrrrrrss`: register code, then the step: 00 = 1, 01 = 2,
+    #   10 = 4 (11 does not exist). The step is printed as asm900 writes it,
+    #   `(-XHL:4)`, `(XIX+:1)`: asm900 defaults it to the operand size, but the
+    #   bytes may say otherwise (`E4 EC 22` = `ld XDE,(-XHL:1)`).
+    elif mem in (20, 21):
         if not _safe(data, pos, 2): return (None, None, None)
-        return (2, f'(-{_rcode_r32_name(data[pos+1])})', None)
-
-    # mem 21 — ARI_PI: post-increment (r32+)
-    elif mem == 21:
-        if not _safe(data, pos, 2): return (None, None, None)
-        return (2, f'({_rcode_r32_name(data[pos+1])}+)', None)
+        code = data[pos+1]
+        if code & 3 == 3: return (None, None, None)
+        name, step = _rcode_r32_name(code & 0xFC), 1 << (code & 3)
+        if mem == 20:
+            return (2, f'(-{name}:{step})', None)
+        return (2, f'({name}+:{step})', None)
 
     # mem >= 23 — register-source forms (C8+zz+r prefix) — should be routed to decode_zz_r
     # This path means a caller passed an unexpected mem value.
@@ -1491,26 +1505,42 @@ def decode_B0_mem(data, pos, cur_addr, base):
     # Annotation for known HW addresses
     ann = ''
     if addr_val is not None:
-        _, anm = fmt_mem(addr_val)
+        anm = annotate_addr(addr_val)
         if anm: ann = f'  ; {anm}'
 
     if not _safe(data, pos, n + 1):
         return None
     op = data[pos + n]
 
-    # JP [cc,] (mem) — 0xD0+cc
+    # JP / CALL / LDA take the EFFECTIVE ADDRESS itself, not the memory at it
+    # (Toshiba: `JP cc,mem` = PC <- mem ; `LDA R,mem` = R <- mem). asm900 writes
+    # the operand without parentheses (`jp NZ,XHL`, `call 0x1234`,
+    # `lda XWA,XIX+0x10`) and refuses the parenthesised form. An absolute
+    # address is a static branch target: it gets a label like JP #24 does.
+    ea_str = mem_str[1:-1]
+    if addr_val is not None:
+        nm = annotate_addr(addr_val)
+        ea_ann = f'  ; {nm}' if nm else ''
+    else:
+        ea_ann = ''
+
+    # JP [cc,] mem — 0xD0+cc
     if 0xD0 <= op <= 0xDF:
         cc_idx = op & 0x0F
+        if addr_val is not None:
+            refs.append((addr_val, 'jump'))
         if cc_idx == 8:
-            return (n+1, 'jp', f'{mem_str}{ann}', refs, warn)
-        return (n+1, 'jp', f'{CC[cc_idx]}, {mem_str}{ann}', refs, warn)
+            return (n+1, 'jp', f'{ea_str}{ea_ann}', refs, warn)
+        return (n+1, 'jp', f'{CC[cc_idx]}, {ea_str}{ea_ann}', refs, warn)
 
-    # CALL [cc,] (mem) — 0xE0+cc
+    # CALL [cc,] mem — 0xE0+cc
     if 0xE0 <= op <= 0xEF:
         cc_idx = op & 0x0F
+        if addr_val is not None:
+            refs.append((addr_val, 'call'))
         if cc_idx == 8:
-            return (n+1, 'call', f'{mem_str}{ann}', refs, warn)
-        return (n+1, 'call', f'{CC[cc_idx]}, {mem_str}{ann}', refs, warn)
+            return (n+1, 'call', f'{ea_str}{ea_ann}', refs, warn)
+        return (n+1, 'call', f'{CC[cc_idx]}, {ea_str}{ea_ann}', refs, warn)
 
     # LD (mem), R8 — 0x40+R8
     if 0x40 <= op <= 0x47:
@@ -1526,11 +1556,11 @@ def decode_B0_mem(data, pos, cur_addr, base):
 
     # LDA R16, (mem) — 0x20+R16
     if 0x20 <= op <= 0x27:
-        return (n+1, 'lda', f'{R16[op & 7]}, {mem_str}{ann}', refs, warn)
+        return (n+1, 'lda', f'{R16[op & 7]}, {ea_str}{ea_ann}', refs, warn)
 
     # LDA R32, (mem) — 0x30+R32
     if 0x30 <= op <= 0x37:
-        return (n+1, 'lda', f'{R32[op & 7]}, {mem_str}{ann}', refs, warn)
+        return (n+1, 'lda', f'{R32[op & 7]}, {ea_str}{ea_ann}', refs, warn)
 
     # LD (mem), #imm8 — 0x00 imm8
     if op == 0x00:
@@ -1688,8 +1718,11 @@ class LabelMap:
         self._labels = {}   # addr -> name
         self._calls  = set()
         self._jumps  = set()
+        self._xrefs  = {}   # addr -> set of the addresses that call / jump there
 
-    def add_ref(self, addr, kind):
+    def add_ref(self, addr, kind, src=None):
+        if src is not None and kind in ('call', 'jump'):
+            self._xrefs.setdefault(addr, set()).add(src)
         if kind == 'call':
             self._calls.add(addr)
         elif kind == 'jump':
@@ -1699,7 +1732,11 @@ class LabelMap:
             self._labels[addr] = hw
 
     def add_entry(self, addr):
-        self._labels[addr] = 'entry_point'
+        self._labels.setdefault(addr, 'entry_point')
+
+    def add_symbol(self, addr, name):
+        """A name from the linker map: always wins over sub_/loc_ names."""
+        self._labels[addr] = name
 
     def finalize(self):
         """Generate labels for all referenced addresses."""
@@ -1713,6 +1750,19 @@ class LabelMap:
     def get(self, addr):
         return self._labels.get(addr)
 
+    def line(self, addr, shown=4):
+        """The label line for addr (None if it has no label), with who calls or
+        jumps there: `sub_200400:  ; 3 refs: 0x200100, 0x2001F0, 0x200388`."""
+        lbl = self._labels.get(addr)
+        if not lbl:
+            return None
+        refs = sorted(self._xrefs.get(addr, ()))
+        if not refs:
+            return f'{lbl}:'
+        more = f' (+{len(refs) - shown})' if len(refs) > shown else ''
+        return (f'{lbl}:  ; {len(refs)} ref{"s" if len(refs) > 1 else ""}: '
+                + ', '.join(f'0x{r:06X}' for r in refs[:shown]) + more)
+
     def all_sorted(self):
         return sorted(self._labels.items())
 
@@ -1725,7 +1775,8 @@ def detect_pattern(data, pos):
 
     Detected patterns:
       ED 0C d16  → LINK XIY, N  — t900cc.py/CC900 function prologue
-                   annotated !BROKEN if N >= 5 (NGPC silicon bug)
+                   annotated !SUSPECT if N > 0: a positive frame raises XSP back
+                   over the saved register (not a silicon bug, HW 2026-12-15)
       ED 0D      → UNLK XIY     — function epilogue
     Returns None if no pattern matched.
     """
@@ -1783,7 +1834,7 @@ def disassemble(data, base, start=None, end=None, init_labels=None):
             continue
         length, mnem, ops, refs, warn = r
         for (ref_addr, kind) in refs:
-            labels.add_ref(ref_addr, kind)
+            labels.add_ref(ref_addr, kind, cur_addr)
         pos += length if length > 0 else 1
 
     labels.finalize()
@@ -1796,9 +1847,9 @@ def disassemble(data, base, start=None, end=None, init_labels=None):
         cur_addr = base + pos
 
         # Emit label if this address is a target
-        lbl = labels.get(cur_addr)
+        lbl = labels.line(cur_addr)
         if lbl:
-            lines.append(f'\n{lbl}:')
+            lines.append(f'\n{lbl}')
 
         # Pattern detection comment
         pat = detect_pattern(data, pos)
@@ -1831,7 +1882,7 @@ def disassemble(data, base, start=None, end=None, init_labels=None):
             comment = ''
             for (ref_addr, kind) in refs:
                 lbl = labels.get(ref_addr)
-                if lbl:
+                if lbl and f'; {lbl}' not in instr:   # map name already shown
                     comment = f'  ; -> {lbl}'
                     break
 
@@ -1843,9 +1894,997 @@ def disassemble(data, base, start=None, end=None, init_labels=None):
 
     return lines
 
+
+# ============================================================
+# Linker map (--map): symbols and section ranges
+# ============================================================
+
+_T9_SYM  = re.compile(r'^\s+(\S+)\s+0x([0-9A-Fa-f]+)\s*$')
+_T9_SEC  = re.compile(r'^\s+(\S+)\s+ROM\s+0x([0-9A-Fa-f]+)\s+(\d+) bytes')
+_TU_SEC  = re.compile(r'^\s+(rom|ram)\s+(\S+)\s+(CODE|ROMDATA|DATA)\s+([0-9A-Fa-f]+)\s+([0-9A-Fa-f]+)\s')
+_TU_SYM1 = re.compile(r'^\s+(\S+)\s+([0-9A-Fa-f]+)\s+(\S+)')
+_TU_SYM2 = re.compile(r'^\s+([0-9A-Fa-f]+)\s+(\S+)')
+
+
+def load_map(path):
+    """Read a t900ld.py or tulink (Toshiba) map.
+
+    Returns {'symbols': {addr: name}, 'code': [(start, end)], 'data': [(start, end)]}
+    with end exclusive. Only ROM sections go into 'code' / 'data'. When several
+    names share an address the first public one is kept (linker-generated
+    `__Bss_START`-style names never win over a C symbol).
+    """
+    with open(path, 'r', encoding='utf-8', errors='replace') as f:
+        lines = f.read().splitlines()
+    symbols, code, data = {}, [], []
+
+    def add_sym(addr, name):
+        if addr not in symbols or (symbols[addr].startswith('__') and not name.startswith('__')):
+            symbols[addr] = name
+
+    if lines and lines[0].startswith('# t900ld.py map file'):
+        part = None
+        for ln in lines:
+            if ln.startswith('==='):
+                part = ln.strip('= ').lower()
+                continue
+            if part == 'public symbols':
+                m = _T9_SYM.match(ln)
+                if m:
+                    add_sym(int(m.group(2), 16), m.group(1))
+            elif part == 'placed sections':
+                m = _T9_SEC.match(ln)
+                if m and int(m.group(3)):
+                    start = int(m.group(2), 16)
+                    if start < 0x200000:
+                        continue                      # f_area: RAM
+                    rng = (start, start + int(m.group(3)))
+                    (code if 'code' in m.group(1).lower() else data).append(rng)
+    else:                                             # tulink
+        in_syms, pending = False, None
+        for ln in lines:
+            m = _TU_SEC.match(ln)
+            if m and not in_syms:
+                start, size = int(m.group(4), 16), int(m.group(5), 16)
+                if m.group(1) == 'rom' and size:
+                    (code if m.group(3) == 'CODE' else data).append((start, start + size))
+                continue
+            if ln.strip().startswith('Symbol table for'):
+                in_syms = True
+                continue
+            if not in_syms:
+                continue
+            st = ln.strip()
+            if not st or st.startswith(('Symbol', '---', 'Input module')):
+                pending = None
+                continue
+            if pending:
+                m = _TU_SYM2.match(ln)
+                if m:
+                    add_sym(int(m.group(1), 16), pending)
+                pending = None
+                continue
+            m = _TU_SYM1.match(ln)
+            if m and re.fullmatch(r'[0-9A-Fa-f]+', m.group(2)):
+                add_sym(int(m.group(2), 16), m.group(1))
+            elif re.fullmatch(r'[A-Za-z_.$][\w.$]*', st):
+                pending = st                          # long name: address on next line
+    code.sort()
+    data.sort()
+    return {'symbols': symbols, 'code': code, 'data': data}
+
+
+# ============================================================
+# Flow mode: follow the code from its entry points
+# ============================================================
+
+VECTOR_LO, VECTOR_HI = 0x6FB8, 0x6FFF   # interrupt vectors the game writes in RAM
+_RE_HEX = re.compile(r'0x([0-9A-Fa-f]+)')
+
+
+def _cond_part(ops):
+    """Operands without the trailing `; comment`."""
+    return ops.split(';')[0].strip()
+
+
+def ends_flow(mnem, ops):
+    """True when execution never falls through to the next instruction."""
+    o = _cond_part(ops)
+    if mnem in ('reti', 'retd'):
+        return True
+    if mnem == 'ret':
+        return o == ''                       # `ret cc` falls through
+    if mnem in ('jp', 'jr', 'jrl'):
+        return ',' not in o                  # no condition = always taken
+    return False
+
+
+def _store_target(ops):
+    """Absolute address written by `ld (addr), R32`, or None."""
+    m = re.search(r'= 0x([0-9A-Fa-f]+)', ops)
+    if m:
+        return int(m.group(1), 16)
+    m = re.match(r'\(0x([0-9A-Fa-f]+)\)', ops)
+    return int(m.group(1), 16) if m else None
+
+
+class _Tracer:
+    """Recursive descent over a ROM image (see trace_code)."""
+
+    def __init__(self, data, base, lo, hi):
+        self.data, self.base, self.lo, self.hi = data, base, lo, hi
+        self.insns, self.owner = {}, {}       # addr -> decode ; byte -> insn start
+        self.vectors, self.tables = {}, {}
+        self.speculative = set()              # seeds accepted by the pointer scan
+        self.stored = []                      # ROM addresses the code writes to memory
+        self.from_stored = set()              # speculative seeds that came from `stored`
+        self.ptr_src = {}                     # pointer-scan seed -> addresses of its bytes
+        self.banned = set()                   # pointer-scan seeds refused by split_seeds
+
+    # -- helpers -----------------------------------------------------------
+    def _reject(self, why, at=None):
+        """Strict-mode rejection: remembered for diagnosis, returns None."""
+        self.last_reject = (why, at)
+        return None
+
+    def _decode(self, a):
+        p = a - self.base
+        if p < 0 or p >= len(self.data):
+            return None
+        return decode_one(self.data, p, a, self.base)
+
+    def looks_like_code(self, t, owner):
+        if not (self.lo <= t < self.hi) or (t in owner and owner[t] != t):
+            return False
+        r = self._decode(t)
+        return r is not None and r[1] != 'db'
+
+    def read_table(self, tab, owner, tables, work, stride=4):
+        """Entries of a table of 32-bit pointers, one every `stride` bytes (4, or
+        8/16 for `pointer + data` records indexed with `sll 3` / `sll 4`): stop
+        at the first entry that is not a ROM address holding a decodable
+        instruction, or at 128 entries."""
+        if tab in tables or tab in self.tables:
+            return
+        entries = []
+        for k in range(128):
+            p = tab - self.base + stride * k
+            if p < 0 or p + 4 > len(self.data) or (tab + stride * k) in owner:
+                break
+            t = int.from_bytes(self.data[p:p + 4], 'little')
+            if not self.looks_like_code(t, owner) or tab <= t < tab + stride * (k + 1):
+                break
+            entries.append(t)
+        if entries:
+            tables[tab] = entries
+            # The pointers themselves are data: no trace may decode across them.
+            for k in range(len(entries)):
+                for i in range(4):
+                    owner.setdefault(tab + stride * k + i, -1)
+            work.extend(entries)
+
+    # -- core --------------------------------------------------------------
+    def run(self, seeds, strict=False):
+        """Follow the code from `seeds`. Normal mode writes into the tracer.
+        Strict mode (pointer-scan candidates) works in an overlay and returns
+        it only if every path stays clean: no undecodable byte, no `!` warning,
+        no overlap with an instruction, at least one return/jump reached.
+        Returns the overlay dict, or None when strict mode rejects the seed."""
+        lo, hi = self.lo, self.hi
+        insns = ChainMap({}, self.insns) if strict else self.insns
+        owner = ChainMap({}, self.owner) if strict else self.owner
+        vectors = {} if strict else self.vectors
+        tables = {} if strict else self.tables
+        stored = [] if strict else self.stored
+        work = [a for a in seeds if lo <= a < hi]
+        ended = False
+        budget = 4000 if strict else None
+        if strict and seeds:
+            p0 = seeds[0] - self.base
+            if not (0 <= p0 < len(self.data)) or self.data[p0] in (0x00, 0xFF):
+                return self._reject('fill-start')
+        while work:
+            a = work.pop()
+            regs, from_table, based = {}, {}, {}
+            stride = 4                 # entry size from the last `sll k, index`
+            scaled = False             # an `sll 2|3|4` was seen in this block
+            fill, last = 0, None
+            while lo <= a < hi:
+                if a in insns:
+                    ended = True
+                    break
+                if a in owner:                       # middle of an instruction
+                    if strict:
+                        return self._reject('overlap', a)
+                    break
+                r = self._decode(a)
+                if r is None or r[1] == 'db':
+                    if strict:
+                        return self._reject('undecodable', a)
+                    break
+                length, mnem, ops, refs, warn = r
+                if strict and warn and not warn.startswith('!SUSPECT'):
+                    return self._reject('warning', a)
+                # Fill: the same one-byte instruction three times in a row
+                # (`nop` = 00, `swi 7` = FF, ...) is padding, not code.
+                byte = self.data[a - self.base] if length == 1 else None
+                fill = fill + 1 if byte is not None and byte == last else 0
+                last = byte
+                if strict and fill >= 2:
+                    return self._reject('fill', a)
+                if any((a + i) in owner for i in range(1, length)):
+                    if strict:
+                        return self._reject('overlap', a)
+                    break
+                insns[a] = r
+                for i in range(length):
+                    owner[a + i] = a
+                if budget is not None:
+                    budget -= 1
+                    if budget < 0:
+                        return self._reject('budget', a)
+                for (t, kind) in refs:
+                    if kind in ('call', 'jump'):
+                        if lo <= t < hi:
+                            work.append(t)
+                        elif strict and kind == 'jump' and t < 0xFF0000:
+                            return self._reject('jump-out', a)
+                o = _cond_part(ops)
+                parts = [x.strip() for x in o.split(',')]
+                if mnem == 'sll' and len(parts) == 2 and parts[0] in ('2', '3', '4'):
+                    stride = 1 << int(parts[0])
+                    scaled = True
+                # `add XWA, TABLE` on a scaled index, or `add XIY, XWA` with XIY =
+                # TABLE: the register now points into a table (read by `ld R,(XWA)`).
+                if mnem == 'add' and len(parts) == 2 and parts[0] in R32 and scaled:
+                    m = _RE_HEX.match(parts[1])
+                    if m and parts[0] not in regs and lo <= int(m.group(1), 16) < hi:
+                        based[parts[0]] = (int(m.group(1), 16), stride)
+                    elif parts[1] in R32 and parts[0] in regs and lo <= regs[parts[0]] < hi:
+                        based[parts[0]] = (regs[parts[0]], stride)
+                    regs.pop(parts[0], None)
+                if mnem in ('ld', 'lda') and len(parts) == 2 and parts[0] in R32:
+                    m = _RE_HEX.match(parts[1])
+                    ix = re.match(r'\((X\w+)\+\w+\)$', parts[1])
+                    via = re.match(r'\((X\w+)\)$', parts[1])
+                    from_table.pop(parts[0], None)
+                    if m and not parts[1].startswith('('):
+                        regs[parts[0]] = int(m.group(1), 16)
+                        based.pop(parts[0], None)
+                    elif via and via.group(1) in based:
+                        from_table[parts[0]] = based[via.group(1)]
+                        regs.pop(parts[0], None)
+                    elif ix and ix.group(1) in regs:
+                        # `ld XWA, (XHL+WA)` with XHL = table address.
+                        from_table[parts[0]] = (regs[ix.group(1)], stride)
+                        regs.pop(parts[0], None)
+                    else:
+                        regs.pop(parts[0], None)
+                elif mnem == 'ld' and len(parts) == 2 and parts[1] in regs and parts[0].startswith('('):
+                    dst = _store_target(ops)
+                    tgt = regs[parts[1]]
+                    if dst is not None and VECTOR_LO <= dst <= VECTOR_HI and lo <= tgt < hi:
+                        vectors.setdefault(tgt, dst)
+                        work.append(tgt)
+                    elif lo <= tgt < hi:
+                        # A code address kept in memory (`lda XWA, next ;
+                        # ld (XIX+10), XWA ; ret`: a coroutine resumes there).
+                        # Tried later, strictly, like a pointer from data.
+                        stored.append(tgt)
+                # SNK-style vector install: `lda XIX, ROM_TABLE ; lda XIY, 0x6FB8`
+                # then a copy loop: the ROM table holds interrupt handlers.
+                if mnem in ('ld', 'lda') and len(regs) >= 2:
+                    vals = list(regs.values())
+                    if any(VECTOR_LO <= v <= VECTOR_HI for v in vals):
+                        for v in vals:
+                            if lo <= v < hi:
+                                self.read_table(v, owner, tables, work)
+                                for t in tables.get(v, ()):
+                                    vectors.setdefault(t, VECTOR_LO)
+                if mnem in ('call', 'jp'):
+                    reg = parts[-1]
+                    if reg in regs and lo <= regs[reg] < hi:
+                        work.append(regs[reg])
+                    elif reg in from_table:
+                        tab, step = from_table[reg]
+                        self.read_table(tab, owner, tables, work, step)
+                if ends_flow(mnem, ops):
+                    ended = True
+                    break
+                a += length
+        if strict:
+            if not ended:
+                return self._reject('no-end')
+            return {'insns': insns.maps[0], 'owner': owner.maps[0],
+                    'vectors': vectors, 'tables': tables, 'stored': stored}
+        return {}
+
+    def merge(self, ov):
+        self.insns.update(ov['insns'])
+        self.owner.update(ov['owner'])
+        self.vectors.update(ov['vectors'])
+        self.tables.update(ov['tables'])
+        self.stored.extend(ov.get('stored', ()))
+
+    def try_stored(self):
+        """Strict trial of the code addresses the code itself wrote to memory."""
+        grew = False
+        while self.stored:
+            v = self.stored.pop()
+            if v in self.owner or v in self.insns:
+                continue
+            ov = self.run([v], strict=True)
+            if ov is not None:
+                self.merge(ov)
+                self.speculative.add(v)
+                self.from_stored.add(v)
+                grew = True
+        return grew
+
+    # No function starts with these, but data read as code often does. Judged on
+    # 3 linker maps: never the first instruction of a real entry point. Only the
+    # first instruction: hand-written games (Metal Slug) use them inside code.
+    _SYSTEM = {'halt', 'incf', 'decf', 'ldf', 'rcf', 'scf'}
+    _SYSTEM_OPS = {('pop', 'SR'), ('pop', 'F'), ('push', 'F'), ('ex', "F,F'")}
+
+    def _system_run(self, v):
+        """True if the instruction at `v` is one of those above."""
+        r = decode_one(self.data, v - self.base, v, self.base)
+        if r is None or r[0] <= 0:
+            return False
+        return r[1] in self._SYSTEM or (r[1], r[2].split(';')[0].strip()) in self._SYSTEM_OPS
+
+    def split_seeds(self):
+        """Pointer-scan seeds whose every pointer turned out to be code bytes.
+
+        A scanned "pointer" can be 4 bytes of code not reached yet (`21 24 20 00`
+        = `ld A, 0x24 ; ld W, 0x00` reads as 0x202421). Once that code is decoded,
+        an instruction boundary falls inside the 4 bytes. A seed none of whose
+        pointers is still uncovered data or lies inside one instruction's operand
+        has lost its evidence."""
+        own, bad = self.owner, set()
+        for v in self.speculative - self.from_stored:
+            srcs = self.ptr_src.get(v)
+            if not srcs:
+                continue
+            for a in srcs:
+                o = [own.get(a + k) for k in range(4)]
+                if all(x is None for x in o) or (o[0] is not None and o[0] != a
+                                                 and len(set(o)) == 1):
+                    break
+            else:
+                bad.add(v)
+        return bad
+
+    def scan_pointers(self, rounds=8):
+        """Pointer scan: every 24-bit ROM address stored as 4 little-endian bytes
+        (high byte 0) in bytes that are not code is a candidate entry point; it
+        is kept only if a strict trial trace from it is clean. Repeats until no
+        new code appears (new code brings new tables and pointers)."""
+        data, base, lo, hi = self.data, self.base, self.lo, self.hi
+        tried = set(self.banned)
+        for _ in range(rounds):
+            self.try_stored()
+            cands = []
+            for i in range(len(data) - 3):
+                if data[i + 3] != 0 or not (0x20 <= data[i + 2] <= 0x3F):
+                    continue
+                if (base + i) in self.owner:
+                    continue
+                v = data[i] | (data[i + 1] << 8) | (data[i + 2] << 16)
+                if lo <= v < hi:
+                    self.ptr_src.setdefault(v, set()).add(base + i)
+                if lo <= v < hi and v not in tried and v not in self.insns:
+                    tried.add(v)
+                    cands.append(v)
+            grew = False
+            for v in cands:
+                if v in self.owner:
+                    continue
+                # A pointer to data whose first byte is 0E / 07 reads as a lone
+                # `ret` / `reti`: a clean one-instruction "function". Measured
+                # against linker maps and emulator coverage, such roots are
+                # nearly all data (largest game measured: 58 false, 1 real), so refuse them.
+                r = decode_one(data, v - base, v, base)
+                if r is not None and r[1] in ('ret', 'reti', 'retd'):
+                    continue
+                if self._system_run(v):
+                    continue
+                ov = self.run([v], strict=True)
+                if ov is not None:
+                    self.merge(ov)
+                    self.speculative.add(v)
+                    grew = True
+            if not grew:
+                break
+
+
+def trace_code(data, base, seeds, lo, hi, scan_pointers=False):
+    """Recursive descent from `seeds`.
+
+    Returns (insns, vectors, tables[, speculative]):
+      insns   = {addr: decode_one tuple} for every reached instruction,
+      vectors = {handler_addr: vector_addr} (`ld XRR, imm32` stored in
+                0x6FB8..0x6FFF, or a ROM table copied there),
+      tables  = {table_addr: [entry, ...]} jump tables followed
+                (`lda XHL, TABLE ; ld XHL, (XHL+WA) ; call XHL`).
+    A path stops at a byte that does not decode (`db`): in reached code that
+    means it ran into data. With scan_pointers, ROM addresses found in data are
+    tried as extra entry points (kept only when their trial trace is clean);
+    the 4th value returned is the set of those accepted.
+    """
+    tr = _Tracer(data, base, lo, hi)
+    tr.run(seeds)
+    tr.try_stored()
+    if scan_pointers:
+        tr.scan_pointers()
+        # A seed whose pointer bytes became code is withdrawn: trace again
+        # without it (its trial code may have hidden the real code there).
+        banned = set()
+        for _ in range(3):
+            bad = tr.split_seeds()
+            if not bad:
+                break
+            banned |= bad
+            tr = _Tracer(data, base, lo, hi)
+            tr.banned = set(banned)
+            tr.run(seeds)
+            tr.try_stored()
+            tr.scan_pointers()
+        return tr.insns, tr.vectors, tr.tables, tr.speculative
+    return tr.insns, tr.vectors, tr.tables
+
+
+def _data_lines(data, base, a, b, labels, full):
+    """`db` lines for data bytes [a, b), split at labels; ASCII runs as strings."""
+    out = []
+    cuts = sorted({a, b} | {x for x, _ in labels.all_sorted() if a < x < b})
+    for s0, s1 in zip(cuts, cuts[1:]):
+        lbl = labels.line(s0)
+        if lbl:
+            out.append(f'\n{lbl}')
+        chunk = data[s0 - base:s1 - base]
+        if not full and len(chunk) > 256:
+            out += _db_rows(chunk[:16], s0)
+            out.append(f'          ; ... 0x{len(chunk) - 16:X} more bytes of data, '
+                       f'up to 0x{s1 - 1:06X} (--full-data to list them)')
+            continue
+        out += _db_rows(chunk, s0)
+    return out
+
+
+def _db_rows(chunk, addr):
+    # `"` and `\\` never go in a string: asm900 reads `\\` as an escape.
+    out, i = [], 0
+    while i < len(chunk):
+        j = i
+        while j < len(chunk) and 0x20 <= chunk[j] < 0x7F and chunk[j] not in (0x22, 0x5C):
+            j += 1
+        j = min(j, i + 64)                           # asm900 refuses very long strings
+        if j - i >= 6:                               # a readable string
+            text = chunk[i:j].decode('ascii')
+            tail = ', 0x00' if j < len(chunk) and chunk[j] == 0 else ''
+            n = j - i + (1 if tail else 0)
+            out.append(f'0x{addr + i:06X}: {"":16}  db       "{text}"{tail}')
+            i += n
+            continue
+        row = chunk[i:i + 16]
+        # stop the row before a string starts, so the string stays whole
+        for k in range(1, len(row)):
+            if all(0x20 <= c < 0x7F and c not in (0x22, 0x5C) for c in row[k:k + 6]) \
+                    and len(row[k:k + 6]) == 6:
+                row = row[:k]
+                break
+        out.append(f'0x{addr + i:06X}: {"":16}  db       ' + ', '.join(f'0x{c:02X}' for c in row))
+        i += len(row)
+    return out
+
+
+def flow_analysis(data, base, start, end, seeds, labels, scan=True):
+    """Trace the code and name what was found in `labels` (int_, tbl_, ptr_,
+    sub_, loc_). Returns (insns, vectors, tables, found)."""
+    r = trace_code(data, base, seeds, start, end, scan_pointers=scan)
+    insns, vectors, tables = r[:3]
+    found = r[3] if scan else set()
+    for a in found:
+        if labels.get(a) is None:
+            labels.add_symbol(a, f'ptr_{a:06X}')
+    for a, (length, mnem, ops, refs, warn) in insns.items():
+        for (t, kind) in refs:
+            labels.add_ref(t, kind, a)
+    for tgt, vec in vectors.items():
+        if labels.get(tgt) is None:
+            labels.add_symbol(tgt, f'int_{tgt:06X}')
+    for tab, entries in tables.items():
+        if labels.get(tab) is None:
+            labels.add_symbol(tab, f'tbl_{tab:06X}')
+        for t in entries:
+            labels.add_ref(t, 'call', tab)
+    labels.finalize()
+    return insns, vectors, tables, found
+
+
+def data_pointers(data, base, insns, tables):
+    """4-byte slots of data that hold a code pointer: {slot_addr: target}, the
+    entries of the jump tables followed (stride 4, 8 or 16). Addresses the
+    pointer scan found are left out: most of their copies may be other data
+    (Dark Arms: 42 of 2 425 targets ran in a 6 000-frame capture), and a false
+    `dl label` would change that data once code moves."""
+    covered = set()
+    for a, x in insns.items():
+        covered.update(range(a, a + x[0]))
+    slots = {}
+    for tab, entries in tables.items():
+        for stride in (4, 8, 16):
+            at = [tab + stride * k for k in range(len(entries))]
+            if all(int.from_bytes(data[x - base:x - base + 4], 'little') == t
+                   for x, t in zip(at, entries)):
+                slots.update(zip(at, entries))
+                break
+    return {a: t for a, t in slots.items()
+            if not covered.intersection(range(a, a + 4))}
+
+
+_RE_IMM_LOAD = re.compile(r'^(XDE|XHL|BC|XBC), (0x[0-9A-F]+|\d+)$')
+
+
+def ram_images(data, base, insns, lo=0x4000, hi=0x6FB8):
+    """Code images the program copies from ROM to work RAM before running them
+    (flash routines): `ld XDE, dst ; ld XHL, src ; ld BC, n ; ldir`. Returns
+    [(copy_addr, src, dst, size)], with dst in [lo, hi): video RAM is graphics
+    and 0x6FB8.. is the vector table. Only a copy the code then calls or jumps
+    into is code: most copies to RAM are data (save data, tables)."""
+    starts = sorted(insns)
+    targets = {t for x in insns.values() for t, kind in x[3] if t < 0x10000}
+    out, seen = [], set()
+    for k, a in enumerate(starts):
+        mnem = insns[a][1]
+        if mnem not in ('ldir', 'ldirw') or '(XDE+),(XHL+)' not in insns[a][2]:
+            continue
+        val = {}
+        for b in starts[max(0, k - 6):k]:
+            if insns[b][1] in ('ld', 'lda'):
+                m = _RE_IMM_LOAD.match(insns[b][2].split(';')[0].strip())
+                if m:
+                    val[m.group(1).lstrip('X') if m.group(1) == 'XBC' else m.group(1)] = int(m.group(2), 0)
+        src, dst, n = val.get('XHL'), val.get('XDE'), val.get('BC')
+        if src is None or dst is None or not n:
+            continue
+        size = n * (2 if mnem == 'ldirw' else 1)
+        if (lo <= dst and dst + size <= hi and base <= src
+                and src + size <= base + len(data) and (src, dst, size) not in seen
+                and any(dst <= t < dst + size for t in targets)):
+            seen.add((src, dst, size))
+            out.append((a, src, dst, size))
+    return out
+
+
+def ram_image_lines(data, base, images):
+    """Each RAM code image decoded at the address it runs from (linear sweep
+    over its bytes; its ROM bytes stay data in the main listing)."""
+    lines = []
+    for copy, src, dst, size in images:
+        lines += ['', f'; ---- code copied to RAM by 0x{copy:06X}: 0x{size:X} bytes from ROM '
+                      f'0x{src:06X} (ramimg_{src:06X}), run at 0x{dst:04X} ----']
+        off = 0
+        while off < size:
+            pos = src - base + off
+            r = decode_one(data, pos, dst + off, base)
+            n = r[0] if r is not None and r[0] > 0 and off + r[0] <= size else 0
+            if not n:
+                lines.append(f'0x{dst + off:06X}: {data[pos]:02X}                db       0x{data[pos]:02X}')
+                off += 1
+                continue
+            length, mnem, ops, refs, warn = r
+            hex_bytes = ' '.join(f'{data[pos + i]:02X}' for i in range(length))
+            instr = f'{mnem:<8} {ops}' if ops else mnem
+            lines.append(f'0x{dst + off:06X}: {hex_bytes:<16}  {instr}'
+                         + (f'  ; {warn}' if warn else ''))
+            off += length
+    return lines
+
+
+_RE_LINE = re.compile(r'^0x[0-9A-F]{6}: [0-9A-F ]+?\s{2,}(\w+)\s*(.*)$')
+
+
+def name_bios_calls(lines):
+    """Listing post-pass: `swi 1` after `ld RW3, n` in the same block gets the
+    name of BIOS function n (`; BIOS call: BIOS_FLASHERS (RW3 = 8)`)."""
+    rw3, out = None, []
+    for line in lines:
+        m = _RE_LINE.match(line)
+        if not m:
+            if line.strip() and not line.lstrip().startswith(';'):
+                rw3 = None                     # a label: another path can enter here
+            out.append(line)
+            continue
+        mnem, ops = m.group(1), m.group(2).split(';')[0].strip()
+        if mnem in ('ld', 'ldw') and ops.startswith('RW3, '):
+            try:
+                rw3 = int(ops[5:].split(':')[0], 0)
+            except ValueError:
+                rw3 = None
+        elif mnem == 'swi' and ops == '1' and rw3 in BIOS_FUNCS:
+            line = line.replace('; BIOS call (function number in RW3)',
+                                f'; BIOS call: {BIOS_FUNCS[rw3]} (RW3 = {rw3})')
+        elif mnem in ('ret', 'reti', 'retd', 'jp', 'jr', 'jrl', 'call', 'calr', 'swi'):
+            rw3 = None
+        out.append(line)
+    return out
+
+
+def disassemble_flow(data, base, start, end, seeds, labels, full_data=False, scan=True):
+    """Flow-mode listing: reached code as instructions, the rest as data."""
+    insns, vectors, tables, found = flow_analysis(data, base, start, end, seeds, labels, scan)
+    lines = [f'; flow mode: {len(insns)} instructions reached from {len(seeds)} seed(s),'
+             f' {len(vectors)} interrupt vector(s) and {len(tables)} jump table(s)'
+             f' ({sum(map(len, tables.values()))} entries); everything else is data',
+             f'; pointer scan: {len(found)} entry point(s) found as ROM addresses in data'
+             f' (labels ptr_XXXXXX)' if scan else '; pointer scan: off (--no-scan)']
+    for tgt, vec in sorted(vectors.items()):
+        name = annotate_addr(vec)
+        where = f'{name} (0x{vec:04X})' if name else f'0x{vec:04X}'
+        lines.append(f';   vector {where} -> 0x{tgt:06X}')
+    images = ram_images(data, base, insns)
+    for copy, src, dst, size in images:
+        if labels.get(src) is None:
+            labels.add_symbol(src, f'ramimg_{src:06X}')
+    if images:
+        lines.append(f'; {len(images)} code image(s) copied to RAM: decoded at their run address'
+                     f' at the end of the listing')
+    a = start
+    while a < end and a - base < len(data):
+        if a in insns:
+            lines += _insn_lines(data, base, a, insns[a], labels)
+            a += insns[a][0]
+            continue
+        b = a + 1
+        while b < end and b - base < len(data) and b not in insns:
+            b += 1
+        lines += _data_lines(data, base, a, b, labels, full_data)
+        a = b
+    return lines + ram_image_lines(data, base, images)
+
+
+def _insn_lines(data, base, cur_addr, r, labels):
+    """Label line(s) + one formatted instruction (same layout as linear mode)."""
+    out = []
+    pos = cur_addr - base
+    lbl = labels.line(cur_addr)
+    if lbl:
+        out.append(f'\n{lbl}')
+    pat = detect_pattern(data, pos)
+    if pat:
+        out.append(f'  {pat}')
+    length, mnem, ops, refs, warn = r
+    end_byte = min(pos + length, len(data))
+    hex_bytes = ' '.join(f'{data[i]:02X}' for i in range(pos, end_byte))
+    instr = f'{mnem:<8} {ops}' if ops else mnem
+    comment = ''
+    if warn:
+        comment = f'  ; {warn}'
+    else:
+        for (ref_addr, kind) in refs:
+            t = labels.get(ref_addr)
+            if t and f'; {t}' not in instr:           # map name already shown
+                comment = f'  ; -> {t}'
+                break
+    out.append(f'0x{cur_addr:06X}: {hex_bytes:<16}  {instr}{comment}')
+    return out
+
+# ============================================================
+# asm900 source output (--syntax asm900)
+# ============================================================
+#
+# asm900 picks the shortest encoding by itself: `ld A,(0x4070)` is the 16-bit
+# absolute form, `jp 0x1234` the 16-bit jump, `ld A,1` the 2-byte `21 01`,
+# `ld WA,1` the `ld r,#3` short form `D8 A9`. A ROM built by asm900 always holds
+# those choices, but other bytes (hand-made code, other assemblers) can use a
+# longer form for the same operation. The decoder keeps the encoded width in the
+# number of hex digits (`0x70` / `0x0070` / `0x004070`); a size suffix puts it
+# back where asm900 would shrink it: `(0x004070:24)`, `0x0001:16`, `1:3` (all
+# checked against asm900 2026-12-19).
+
+_REL_BRANCH = {'jr', 'jrl', 'calr', 'djnz', 'ldar'}
+_HEXNUM = re.compile(r'(?<![\w$])0x([0-9A-F]+)\b')
+
+
+def _natural_bits(v):
+    return 8 if v < 0x100 else 16 if v < 0x10000 else 24 if v < 0x1000000 else 32
+
+
+def _sized(m, address):
+    """An address keeps its encoded width (abs8/16/24, jp #16/#24, d8/d16). An
+    immediate has one encoding per size except the `#3` short form, which asm900
+    takes for 0..7: only those values need the suffix."""
+    digits = m.group(1)
+    bits = 4 * len(digits)
+    v = int(digits, 16)
+    if bits in (16, 24, 32) and _natural_bits(v) < bits and (address or v < 8):
+        return f'0x{digits}:{bits}'
+    return m.group(0)
+
+
+def _size_numbers(mnem, ops):
+    address = mnem in ('jp', 'call', 'lda')
+    out, depth, last = [], 0, 0
+    for k, ch in enumerate(ops):                 # split into ( ... ) and the rest
+        if ch in '()':
+            seg = ops[last:k]
+            out.append(_HEXNUM.sub(lambda m: _sized(m, address or depth > 0), seg))
+            out.append(ch)
+            depth += 1 if ch == '(' else -1
+            last = k + 1
+    out.append(_HEXNUM.sub(lambda m: _sized(m, address or depth > 0), ops[last:]))
+    return ''.join(out)
+
+
+def asm900_operands(addr, mnem, ops, label_of=None):
+    """Operands of one decoded instruction, written so that asm900 rebuilds the
+    same bytes. `label_of(target)` may give a label for a branch target."""
+    ops = ops.split(';')[0].strip()
+    if not ops:
+        return ops
+    if mnem in _REL_BRANCH:
+        head, _, tgt = ops.rpartition(' ')
+        t = int(tgt, 16)
+        lab = label_of(t) if label_of else None
+        if lab:
+            tgt = lab
+        else:
+            d = t - addr
+            tgt = f'$+0x{d:X}' if d >= 0 else f'$-0x{-d:X}'
+        return f'{head} {tgt}' if head else tgt
+    if mnem in ('rlc', 'rrc', 'rl', 'rr', 'sla', 'sra', 'sll', 'srl') and ops.startswith('16, '):
+        ops = '0' + ops[2:]                 # a count of 16 is encoded 0: asm900 takes `0`
+    if mnem[:4] not in ('minc', 'mdec'):   # num is always 16 bits there
+        ops = _size_numbers(mnem, ops)
+    if mnem == 'ld' and re.fullmatch(r'[A-Z0-9]+, \d+', ops):   # `ld r,#3` short form
+        ops += ':3'
+    elif mnem in ('cp', 'ld') and re.fullmatch(r"[A-Z0-9']+, 0x0[0-7]", ops):
+        ops += ':8'                         # not the `ld/cp r,#3` short form
+    if label_of and mnem in ('jp', 'call') and re.fullmatch(r'(\w+, )?0x[0-9A-F]+', ops):
+        head, _, tgt = ops.rpartition(' ')
+        lab = label_of(int(tgt, 16))
+        if lab:
+            ops = f'{head} {lab}' if head else lab
+    elif label_of and mnem not in ('jp', 'call'):
+        # A 24/32-bit address operand (`ld XWA, 0x00200080`, `lda XIZ, 0x2063CE`,
+        # `ld XIY, (0x2063CE:24)`): a label there is encoded the same way, since a
+        # label of a `large` section always takes the 24/32-bit form.
+        def sub(m):
+            lab = label_of(int(m.group(1), 16))
+            return lab if lab else m.group(0)
+        ops = _RE_ADDR_OPERAND.sub(sub, ops)
+    return ops
+
+
+# A 6- or 8-digit hex operand, alone or in parentheses, not an index offset.
+_RE_ADDR_OPERAND = re.compile(r'(?<=[ (])0x([0-9A-F]{6}|[0-9A-F]{8})(?::24)?(?=\)|$|,)')
+
+
+def data_addresses(insns):
+    """ROM addresses that instructions load as a value or read: 24/32-bit
+    operands of every instruction but jp/call/relative branches."""
+    out = set()
+    for a, (length, mnem, ops, refs, warn) in insns.items():
+        if mnem in _REL_BRANCH or mnem in ('jp', 'call', 'db'):
+            continue
+        for m in _RE_ADDR_OPERAND.finditer(ops.split(';')[0].strip()):
+            out.add(int(m.group(1), 16))
+    return out
+
+
+# Extended register codes that also have a short 3-bit form (C8+r / D8+r / E8+r):
+# asm900 never writes them through the C7 / D7 / E7 escape.
+_SHORT_CODE = {0xC7: {0xE0, 0xE1, 0xE4, 0xE5, 0xE8, 0xE9, 0xEC, 0xED},
+               0xD7: set(range(0xE0, 0x100, 4)),
+               0xE7: set(range(0xE0, 0x100, 4))}
+# LDC control registers per operand size (TLCS-900/H, asm900 names).
+_LDC_CR = {0: {0x22, 0x26, 0x2A, 0x2E},                     # DMAM0..3
+           1: {0x20, 0x24, 0x28, 0x2C},                     # DMAC0..3
+           2: set(range(0x00, 0x20, 4))}                    # DMAS0..3, DMAD0..3
+
+
+def asm900_exact(raw):
+    """False for bytes asm900 never assembles, whatever the source text: the
+    instruction then has to be written as `db`. Each rule comes from a byte
+    sequence of a retail ROM that came back different from asm900 (2026-12-19)."""
+    b0, n = raw[0], len(raw)
+    if b0 in (0x06, 0x17) and n == 2 and raw[1] > 7:      # ei n / ldf n: 3-bit field
+        return False
+    if b0 == 0xF7 and n == 6 and (raw[1] or raw[3] or raw[5]):   # ldx: zero fillers
+        return False
+    reg_prefix = 0xC8 <= b0 <= 0xEF and (b0 & 0x0F) >= 8
+    escape = b0 in _SHORT_CODE
+    if escape and n >= 3 and raw[1] in _SHORT_CODE[b0]:
+        return False                        # current-bank register: short prefix exists
+    if (reg_prefix and n >= 2) or (escape and n >= 3):
+        i = 1 if reg_prefix else 2
+        op, size = raw[i], (b0 >> 4) - 0xC
+        nxt = raw[i + 1] if n > i + 1 else 0
+        if reg_prefix and op == 0x03:       # `ld r,#` long form: 20+r/30+r/40+r exist
+            return False
+        if reg_prefix and 0x98 <= op <= 0x9F:   # `ld r,R`: asm900 writes R,r (88+R)
+            return False
+        if 0xE8 <= op <= 0xEF and n == i + 2 and nxt & 0xF0:   # shift count: 4 bits
+            return False
+        if (0x20 <= op <= 0x24 or 0x30 <= op <= 0x34) and n == i + 2 and nxt & 0xF0:
+            return False                    # bit number: 4 bits (`res 8,WA` = D8 30 08)
+        if reg_prefix and op in (0x04, 0x05) and (b0 >= 0xD8 or b0 == 0xC9):
+            return False                    # push/pop: 14/15 (A), 28+r/48+r, 38+r/58+r
+        if op in (0x2E, 0x2F) and nxt not in _LDC_CR.get(size, ()):
+            return False                    # ldc: no such control register at this size
+        if escape and b0 == 0xC7 and 0x08 <= op <= 0x0B and raw[1] & 1:
+            return False                    # byte mul/div #: the code names a WORD register
+        if escape and b0 == 0xD7 and (0x08 <= op <= 0x0B or op == 0x19) and raw[1] & 3:
+            return False                    # word mul/div #, mula: the code names a LONG one
+    if b0 == 0xB0 and n == 2 and raw[1] == 0xF8:            # `ret T`: asm900 writes 0E
+        return False
+    if b0 in (0xF1, 0xF2) and raw[-1] in (0xD8, 0xE8):      # jp/call (nn): 1A..1D
+        return False
+    if b0 == 0xF3 and n == 5 and raw[1] == 0x13 and not (0x20 <= raw[4] <= 0x27
+                                                        or 0x30 <= raw[4] <= 0x37):
+        return False                        # ldar: 20+r (word) / 30+r (long) only
+    if b0 in (0xB3, 0xC3, 0xD3, 0xE3, 0xF3) and n >= 2:
+        if raw[1] & 3 == 0 and raw[1] >= 0xE0:   # (r32) via 2nd byte: 80+r is shorter
+            return False
+        if raw[1] in (0x03, 0x07) and n >= 3 and raw[2] & 3:   # (r32+r) base misaligned
+            return False
+    if b0 == 0xF0 and n >= 3 and raw[2] in (0x00, 0x02):   # ld<w> (n8),#: 08 / 0A
+        return False
+    if b0 == 0xF1 and n >= 4 and raw[3] in (0x14, 0x16):   # ld (nn),(nn): `C1 .. 19 nn`
+        return False
+    if b0 in (0xC1, 0xD1) and n == 6 and raw[3] == 0x19 and raw[5] == 0:
+        return False                        # ld (n8),(nn): asm900 uses `F0 n8 14 nn`
+    if (0x80 <= b0 <= 0x87 or 0x90 <= b0 <= 0x97) and n == 2 and 0x10 <= raw[1] <= 0x13 \
+            and b0 & 7 not in (3, 5):       # ldi/ldd: (XDE+),(XHL+) or (XIX+),(XIY+) only
+        return False
+    return True
+
+
+def _modulo_ok(mnem, ops):
+    """`minc2 num, r`: num must be a power of two above the step (asm900)."""
+    m = re.match(r'(0x[0-9A-F]+|\d+)', ops)
+    if not m:
+        return False
+    num, step = int(m.group(1), 0), int(mnem[-1])
+    return num > step and num & (num - 1) == 0
+
+
+def asm900_line(addr, raw, mnem, ops, label_of=None):
+    """One source line that asm900 turns back into `raw`."""
+    # A register of bank 4 or above (`XHL7`): the TLCS-900/H has banks 0..3 only,
+    # asm900 has no name for it.
+    bare = ops.split(';')[0].strip()
+    bad = (re.search(r'\b[A-Z]{1,4}(?:[4-9]|1[0-5])\b', bare)   # bank >= 4: no name
+           or (mnem in ('jp', 'call') and re.search(r'(?:^|, )0x[0-9A-F]{2}$|\+:|-[A-Z]', bare))
+           or (mnem[:4] in ('minc', 'mdec') and not _modulo_ok(mnem, bare))
+           or (mnem == 'scc' and bare.startswith('T,')))   # asm900 has no `T` condition
+    if mnem == 'db' or bad or not asm900_exact(raw):
+        text = f'{mnem} {ops.split(";")[0].strip()}'.strip()
+        note = '' if mnem == 'db' else f'  ; {text} (bytes asm900 would not produce)'
+        return '\tdb\t' + ', '.join(f'0x{x:02X}' for x in raw) + note
+    ops = asm900_operands(addr, mnem, ops, label_of)
+    return f'\t{mnem}\t{ops}' if ops else f'\t{mnem}'
+
+def linear_insns(data, base, start, end, labels):
+    """Linear sweep as a dict addr -> decode, with the branch targets in `labels`."""
+    insns, pos = {}, start - base
+    while pos < len(data) and base + pos < end:
+        a = base + pos
+        r = decode_one(data, pos, a, base)
+        if r is None or r[0] <= 0:
+            pos += 1                        # stays data: written as `db`
+            continue
+        insns[a] = r
+        for t, kind in r[3]:
+            labels.add_ref(t, kind, a)
+        pos += r[0]
+    labels.finalize()
+    return insns
+
+
+_NOT_A_LABEL = {x.upper() for x in R8 + R16 + R32 + CC}
+
+
+def asm900_source(data, base, start, end, insns, labels, module='disasm', title='',
+                  pointers=None):
+    """A source file that asm900 assembles back into data[start:end], byte for
+    byte, once linked at `start` (see asm900_lcf). `insns` maps an address to
+    its decode (linear_insns or flow_analysis); every other byte is `db`, but a
+    code pointer of `pointers` ({slot: target}, see data_pointers) whose target
+    has a label is written `dl label`.
+    Branch targets that start a line become labels, so the code can be edited
+    and re-assembled; any other address stays a number."""
+    starts = sorted(insns)
+    import bisect
+
+    def at_line_start(a):
+        k = bisect.bisect_right(starts, a) - 1
+        return k < 0 or starts[k] == a or a >= starts[k] + insns[starts[k]][0]
+
+    names, used = {}, set()
+    for a, name in labels.all_sorted():
+        if (start <= a < end and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', name)
+                and name.upper() not in _NOT_A_LABEL and name not in used
+                and at_line_start(a)):
+            names[a] = name
+            used.add(name)
+    # Data the code points to (`ld XWA, 0x00200080`): a `dat_` label, so the
+    # pointer follows the data if code is inserted before it.
+    for a in sorted(data_addresses(insns)):
+        name = f'dat_{a:06X}'
+        if start <= a < end and a not in names and name not in used and at_line_start(a):
+            names[a] = name
+            used.add(name)
+
+    # A pointer slot becomes `dl label` when its target is named and no other
+    # label or slot starts inside its 4 bytes.
+    slots, last = {}, -4
+    for a in sorted(pointers or ()):
+        t = pointers[a]
+        if (start <= a and a + 4 <= end and a >= last + 4 and t in names
+                and not any(a + k in names for k in (1, 2, 3))):
+            slots[a] = t
+            last = a
+    out = ['; ' + line for line in (
+        f'asm900 source written by ngpc_disasm.py{" - " + title if title else ""}',
+        f'Rebuilds 0x{start:06X}..0x{end - 1:06X} byte for byte:',
+        '  asm900 -g FILE.asm',
+        '  tulink -la -o FILE.abs FILE.lcf FILE.rel',
+        '  tuconv -Fs24 FILE.abs        (S-records; s242ngp makes the .ngp)',
+        '`db` lines that carry an instruction in their comment hold bytes asm900',
+        'would encode differently (data read as code, or a longer form).')]
+    out += ['', '\t$MAXIMUM', f'\tmodule\t{module}', 'f_code\tsection code large align=1,1']
+    a = start
+    while a < end and a - base < len(data):
+        if a in names:
+            out.append(f'{names[a]}:')
+        if a in slots:
+            out.append(f'\tdl\t{names[slots[a]]}\t; 0x{slots[a]:06X}')
+            a += 4
+            continue
+        if a in insns:
+            length, mnem, ops, refs, warn = insns[a]
+            raw = data[a - base:a - base + length]
+            line = asm900_line(a, raw, mnem, ops, names.get)
+            note = '; '.join(x for x in (ops.split(';', 1)[1].strip() if ';' in ops else '',
+                                         warn or '') if x and x not in line)
+            out.append(f'{line}\t; {note}' if note and '; ' not in line else line)
+            a += length
+            continue
+        b = a + 1
+        while (b < end and b - base < len(data) and b not in insns and b not in names
+               and b not in slots):
+            b += 1
+        for row in _db_rows(data[a - base:b - base], a):
+            out.append('\t' + row.split('  db       ', 1)[1].join(('db\t', '')))
+        a = b
+    out += ['\tend', '']
+    return out
+
+
+def asm900_lcf(start, end):
+    """Linker command file that places the f_code section of asm900_source."""
+    size = max(end - start, 1)
+    return ['memory', '{', f'    rom(RX) : org=0x{start:06X}, len=0x{size:06X}', '}',
+            'sections', '{', f'    far_code org=0x{start:06X} : {{*(f_code)}}', '}', '']
+
+
 # ============================================================
 # Main
 # ============================================================
+
+def _cap(lines, max_lines):
+    """Keep the first max_lines lines (0 = all) and say what was left out."""
+    if max_lines <= 0 or len(lines) <= max_lines:
+        return lines
+    rest = len(lines) - max_lines
+    return lines[:max_lines] + [f'; ... output cut by --max-lines {max_lines}: {rest} more '
+                                f'line(s). Narrow --start/--end, use --mode flow, or raise '
+                                f'--max-lines.']
+
 
 def _parse_hex(text, name):
     """Parse a CLI hex argument with friendly error reporting."""
@@ -1864,6 +2903,29 @@ def main():
     parser.add_argument('--start', default=None, help='Start disassembly address (hex, with or without 0x prefix)')
     parser.add_argument('--end',   default=None, help='End disassembly address (hex, with or without 0x prefix)')
     parser.add_argument('-o', '--output', default=None, help='Output file (default: stdout)')
+    parser.add_argument('--map', default=None,
+                        help='Linker map (t900ld.py or Toshiba tulink): real names for '
+                             'functions and variables; in flow mode its code sections are seeds')
+    parser.add_argument('--mode', choices=('linear', 'flow'), default=None,
+                        help='flow: follow the code from the entry point, seeds and map; the '
+                             'rest is shown as data (default for a whole ROM with a header). '
+                             'linear: decode every byte in order (default with --start/--end '
+                             'or without a header)')
+    parser.add_argument('--seed', action='append', default=[],
+                        help='Extra code entry point for flow mode (hex, repeatable)')
+    parser.add_argument('--no-scan', action='store_true',
+                        help='Flow mode: do not try ROM addresses found in data as entry points')
+    parser.add_argument('--full-data', action='store_true',
+                        help='Flow mode: list every data byte (default: long runs are summarised)')
+    parser.add_argument('--syntax', choices=('listing', 'asm900'), default='listing',
+                        help='listing (default): addresses, bytes and annotations. asm900: a '
+                             'source file Toshiba asm900 re-assembles into the same bytes '
+                             '(whole ROM, header included, unless --start); with -o, the '
+                             'linker command file is written next to it (.lcf)')
+    parser.add_argument('--max-lines', type=int, default=0,
+                        help='Stop after N output lines, with a last line saying how many '
+                             'were left out (default 0: no limit). A cut asm900 source '
+                             'does not assemble')
     args = parser.parse_args()
 
     try:
@@ -1881,6 +2943,9 @@ def main():
 
     # Parse ROM header
     hdr = parse_header(data)
+    if args.mode is None:
+        # A whole cartridge: follow the code. A range or raw bytes: decode them all.
+        args.mode = 'flow' if hdr and not (args.start or args.end) else 'linear'
     if hdr:
         base  = hdr['base']
         entry = hdr['entry']
@@ -1899,6 +2964,8 @@ def main():
     # Default start: skip header when ROM is detected (entry point or base+HEADER_SIZE)
     if args.start:
         start = _parse_hex(args.start, 'start')
+    elif args.syntax == 'asm900':
+        start = base                # the header too: the whole ROM is rebuilt
     elif hdr:
         start = base + HEADER_SIZE  # skip header bytes — shown separately in banner
     else:
@@ -1915,6 +2982,18 @@ def main():
     labels = LabelMap()
     if hdr:
         labels.add_entry(entry)
+
+    mapinfo = None
+    if args.map:
+        try:
+            mapinfo = load_map(args.map)
+        except OSError as e:
+            sys.stderr.write(f"[ngpc_disasm] error: cannot read map {args.map}: {e}\n")
+            sys.exit(1)
+        USER_SYMBOLS.update(mapinfo['symbols'])
+        for addr, name in mapinfo['symbols'].items():
+            if base <= addr < base + len(data):
+                labels.add_symbol(addr, name)
 
     # Header banner
     size_kb = len(data) / 1024
@@ -1942,22 +3021,73 @@ def main():
             '',
         ]
 
-    lines = disassemble(data, base, start, end, init_labels=labels)
-
-    out_lines = banner + lines
-
-    out_text = '\n'.join(out_lines) + '\n'
+    if args.mode == 'flow' or args.syntax == 'asm900':
+        seeds = [_parse_hex(x, 'seed') for x in args.seed]
+        if hdr:
+            seeds.append(entry)
+        if mapinfo:
+            # Every section start and every symbol inside a code section.
+            seeds += [a for a, _ in mapinfo['code']]
+            seeds += [a for a in mapinfo['symbols']
+                      if any(c0 <= a < c1 for c0, c1 in mapinfo['code'])]
+        if not seeds:
+            seeds = [start]
+    if args.syntax == 'asm900':
+        pointers = None
+        if args.mode == 'flow':
+            insns, _, tables, _ = flow_analysis(
+                data, base, max(start, base + HEADER_SIZE) if hdr else start,
+                end, seeds, labels, scan=not args.no_scan)
+            pointers = data_pointers(data, base, insns, tables)
+        else:
+            insns = linear_insns(data, base, max(start, base + HEADER_SIZE) if hdr else start,
+                                 end, labels)
+        out_lines = _cap(asm900_source(data, base, start, end, insns, labels,
+                                       title=title.strip(), pointers=pointers), args.max_lines)
+        out_text = '\r\n'.join(out_lines)          # asm900 wants CRLF
+        if args.output:
+            lcf = os.path.splitext(args.output)[0] + '.lcf'
+            try:
+                with open(lcf, 'w', encoding='ascii', newline='') as f:
+                    f.write('\r\n'.join(asm900_lcf(start, end)))
+            except OSError as e:
+                sys.stderr.write(f"[ngpc_disasm] error: cannot write {lcf}: {e}\n")
+                sys.exit(1)
+    else:
+        if args.mode == 'flow':
+            lines = disassemble_flow(data, base, start, end, seeds, labels, args.full_data,
+                                     scan=not args.no_scan)
+        else:
+            lines = disassemble(data, base, start, end, init_labels=labels)
+        out_lines = _cap(banner + name_bios_calls(lines), args.max_lines)
+        out_text = '\n'.join(out_lines) + '\n'
 
     if args.output:
         try:
-            with open(args.output, 'w', encoding='utf-8') as f:
+            with open(args.output, 'w', encoding='utf-8',
+                      newline='' if args.syntax == 'asm900' else None) as f:
                 f.write(out_text)
         except OSError as e:
             sys.stderr.write(f"[ngpc_disasm] error: cannot write {args.output}: {e}\n")
             sys.exit(1)
         print(f'[ngpc_disasm] Written {len(out_lines)} lines to {args.output}')
     else:
-        sys.stdout.write(out_text)
+        try:
+            if args.syntax == 'asm900':
+                sys.stdout.flush()
+                sys.stdout.buffer.write(out_text.encode('utf-8'))   # keep CRLF as is
+            else:
+                # A pipe (MCP server, `| less`) gets UTF-8; a console that cannot
+                # show a character (outside its code page) gets `?`, never a crash.
+                if hasattr(sys.stdout, 'reconfigure'):
+                    if sys.stdout.isatty():
+                        sys.stdout.reconfigure(errors='replace')
+                    else:
+                        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+                sys.stdout.write(out_text)
+            sys.stdout.flush()
+        except BrokenPipeError:             # `| head`: the reader left, not an error
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
     sys.exit(0)
 
 

@@ -1190,6 +1190,65 @@ with a fixed sprite set, a one-time VRAM upload at level load is simpler and fas
 
 ---
 
+## 12. Per-Line Sprite Offset — PO.H/PO.V by Micro-DMA (Hardware-Confirmed)
+
+`0x8020` (PO.H) and `0x8021` (PO.V) shift **all** sprites. They are registers, not OAM:
+rewriting them during the display does not trigger the K2GE's "Character Over" logic, and
+the K2GE manual says the new value applies to the next line drawn. Change them on **every
+line** and screen line *L* shows row *(L − PO.V)* of the 256 × 256 sprite space, shifted by
+PO.H. The 64 OAM entries become a texture each line can fetch from anywhere -- including rows
+152..255, normally off screen: a **store of hidden sprites**. Confirmed on a real console.
+
+**One word per line writes both registers** (`0x8020` then `0x8021`). Micro-DMA channel 0,
+started by Timer0 counting the H-blank pin, reads a 152-word table **directly from the
+cartridge**; the CPU executes nothing per line and never touches the OAM during the display.
+
+```c
+HW_T01MOD &= (u8)~0x03;    /* Timer0 clock = TI0 (H-blank pin)  */
+HW_TREG0   = 1;            /* one request per line              */
+HW_DISP_CTL = 0xC0;        /* VBlank + HI.E -- required          */
+```
+
+```asm
+; in VBlank: table of 152 words { PO.H | PO.V << 8 } in ROM
+        ldb   (0x7C),0
+        ld    xwa,TABLE
+        ldcl  dmas0,xwa
+        ld    xwa,0x8020
+        ldcl  dmad0,xwa
+        ld    wa,152
+        ldcw  dmac0,wa
+        ld    a,9           ; word, source++
+        ldcb  dmam0,a
+        ldb   (0x7C),0x10   ; start vector = INTT0 (Timer0)
+```
+
+Table entry *k* is used by screen line *k* (the TI0 pulse comes at the start of the line
+before). Precompute the tables (e.g. 64 animation frames × 152 words per effect) and read
+them from ROM.
+
+**What it gives (measured, emulator pixel-exact; the console showed the same images):**
+
+| Effect | How | Cost |
+|--------|-----|------|
+| Mirror / reflection | below the waterline, PO.V walks backwards and PO.H ripples | 0 extra OAM entries |
+| Repeated formations | 16 OAM entries parked at row 200, shown by 8 bands of 19 lines, each with its own PO.H/PO.V | 128 visible sprites from 16 entries |
+| Vertical stretch / squash | PO.V advances faster or slower than the line (×0.45..×1.55) | free vertical zoom of the layer |
+| Wave / heat haze | PO.H follows a sine per line | -- |
+
+All for ~2.4 % of the CPU (152 word transfers per frame), plus a few hundred cycles to
+re-arm in VBlank.
+
+**Limits.**
+- PO applies to **every** sprite: a free sprite (the player) must live in rows that its
+  bands show, and appear in no other band. Plan the bands (which band shows which rows).
+- All copies in a band are identical (same frame, same palette). A palette per band needs
+  a second channel.
+- No horizontal zoom or rotation, only horizontal shear.
+- Timer0 and one DMA channel are taken, as for any raster effect.
+
+---
+
 ## Quick Reference
 
 | Item | Address / Value | Notes |
@@ -1225,3 +1284,5 @@ with a fixed sprite set, a one-time VRAM upload at level load is simpler and fas
 - [Colors-and-Palettes.md](Colors-and-Palettes.md) — Palette RAM, shadow palette, palette effects
 - [Asset-Pipeline.md](../06_Pipeline-and-Patterns/Asset-Pipeline.md) — PNG export, sprite bundling, tile tools
 - [Assembly.md](../02_CPU-and-Toolchain/Assembly.md) — TLCS-900H assembly, LDIRW patterns
+- [Sprites Beyond 64](../07_Advanced-Techniques/Sprites-Beyond-64.md) — Recycling OAM entries and palettes, moving chain roots, software sprites.
+- [Real-Time Rendering](../07_Advanced-Techniques/Realtime-Rendering.md) — Sprite rotation and scaling, a mode 7 floor at 60 fps, filled polygons without drawing a pixel.

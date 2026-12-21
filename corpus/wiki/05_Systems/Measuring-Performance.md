@@ -855,3 +855,4 @@ Before trusting a performance number:
   cycle costs (§37)
 - [Debug Tools](Debug-Tools.md) — on-device profiler
 - [Game Loop](Game-Loop.md) — frame pacing, frame budgets
+- [CPU and Memory Techniques](../07_Advanced-Techniques/CPU-and-Memory-Techniques.md) — Hot code in RAM, overlays, collision scheduling, tile compression, compiler and assembly traps.

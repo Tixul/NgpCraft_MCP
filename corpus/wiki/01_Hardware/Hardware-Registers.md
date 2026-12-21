@@ -129,16 +129,21 @@ HW_TRUN   |= 0x01;        /* start timer 0 */
 - `NEVER stop the prescaler` — corrupts serial communication
 - `Timer 3` = reserved for Z80 audio clock when the SNK audio driver is active
 
-**Timer 3 setup for Z80 IM1 (~7800 Hz, validated homebrew pattern):**
+**Timer 3 setup for the Z80 interrupt (validated homebrew pattern):**
 ```c
 /* Using direct register writes */
 HW_T23MOD &= 0x33;        /* T2/T3 = 8-bit interval */
 HW_T23MOD |= 0x04;        /* clock = T1 (20.83 us) */
 HW_TFFCR  &= 0x0F;        /* clear T3 flip-flop settings */
 HW_TFFCR  |= 0xB0;        /* flip-flop enable + clear */
-HW_TREG3   = 0x62;        /* comparator -> ~7800 IRQ/s */
+HW_TREG3   = 0x62;        /* 98 x 20.83 us = 2.04 ms between matches (~490/s) */
 HW_TRUN   |= 0x88;        /* start timer 3 + prescaler */
 ```
+
+> **The prescaler tick T1 is 20.83 µs (128 CPU cycles, 48 kHz) -- hardware-confirmed.** A
+> micro-DMA sample player clocked by Timer2 at `TREG2 = 6` plays at 8 kHz, at the right pitch,
+> on a real console (Audio, DAC by micro-DMA). Several homebrew notes give "1.302 µs per tick"
+> and "~7 800 interrupts per second" for `TREG3 = 0x62`: that is 16 times too fast.
 
 ---
 
@@ -237,7 +242,7 @@ Enable interrupts: `__asm("ei");`
 
 | Register | Address | Size | Description |
 |----------|---------|------|-------------|
-| `HW_DISP_CTL` | `0x8000` | u8 | Display enable |
+| `HW_DISP_CTL` | `0x8000` | u8 | Interrupt enables: bit 7 VI.E (VBlank IRQ), bit 6 HI.E (H-blank pulses to Timer0 TI0). Write `0xC0` for any raster or per-line DMA effect -- `0x80` silently kills them on hardware (Effects and Raster, Timer0 IRQ) |
 | `HW_WIN_X` | `0x8002` | u8 | Window origin X |
 | `HW_WIN_Y` | `0x8003` | u8 | Window origin Y |
 | `HW_WIN_W` | `0x8004` | u8 | Window width (max 160) |

@@ -77,35 +77,31 @@
   {
    "id": "CB_FAMILY_BROKEN",
    "opcode_pattern": "CB xx",
-   "title": "TLCS-900 CB-prefix byte arith/logic ALU (C-source) broken on NGPC silicon — SUB-OP-SPECIFIC (byte mul/div safe)",
+   "title": "TLCS-900 CB-prefix byte ALU (C-source): `add A,C` (CB 81) is NOT a silicon bug — retail games run it (2026-12-19); untested sub-ops stay suspect",
    "category": "cpu_silicon",
-   "severity": "crash",
+   "severity": "info",
    "symptoms": [
-    "Infinite loop / hang"
+    "None proven: the 2026-03-22 bisect hang blamed on CB 81 had another cause"
    ],
    "affected_instructions": [
-    "add A,C  (CB 81) — confirmed HW crash",
-    "C-source byte arith/logic ALU sub-ops (add/adc/sub/sbc/and/xor/or, 0x80..0xFF range) — broken by inference from CB 81",
-    "SAFE (NOT broken): C-source byte mul/muls/div/divs, reg-reg pocket CB sub-op 0x40..0x5F, e.g. `CB 51 = div A,C` — HW-cleared 2026-07-08 (hw_test_bytediv)"
+    "CLEARED by retail code (native core coverage, real BIOS, 2026-12-19): CB sub-ops 04 05 0A 1C 31 33 60 61 62 64 69 6E 81 83 89 8A 8D 8E 8F A1 A2 A3 C8 CA CC CD CF D8 D9 DA DB DC DE DF E5 EE EF F1 F2 F4 F7 FE (Dark Arms, Puyo Pop, Metal Slug 1st Mission)",
+    "CLEARED by hardware test: byte mul/muls/div/divs CB 0x40..0x5F, e.g. `CB 51 = div A,C` (hw_test_bytediv 2026-07-08)",
+    "Untested: the other CB byte-ALU sub-ops (no evidence either way)"
    ],
    "fixes": [
     {
-     "op": "add A,C (CB 81)",
-     "replacement": "add A,L (CF 81) — routes through HL (R8[7] = L)"
-    },
-    {
-     "op": "CB-prefixed byte arith/logic ALU (sub-op 0x80..0xFF)",
-     "replacement": "Use CF prefix (L source) instead of CB (C source)"
+     "op": "CB sub-op not in the cleared lists",
+     "replacement": "Not needed for the cleared sub-ops. For an untested one, the same operation with another source register (CF prefix = L, e.g. add A,L = CF 81) avoids the question."
     }
    ],
    "notes": [
-    "SUB-OP-SPECIFIC: the CB (C-source) byte family is NOT broken as a whole. `CB 81 = add A,C` is a hardware-validated crash, but byte mul/muls/div/divs (CB reg-reg sub-op 0x40..0x5F) execute correctly on real NGPC — hw_test_bytediv 2026-07-08: `div A,C` (CB 51) with WA=0x1F64/C=0x64 -> WA=0x2450 (quotient 0x50, remainder 0x24). Parallels the WORD mul/div clearing (D8..DF, hw_test_muldiv 2026-07-06).",
-    "Only `CB 81` (and the arith/logic ALU sub-ops by inference) is broken; byte mul/div is confirmed safe and must NOT be flagged.",
-    "Other byte-ALU prefixes (C8 W-source, C9 A-source, CA B-source, CC D-source, CD E-source, CE H-source, CF L-source) are confirmed safe — CC900 production code uses them.",
-    "ngpc_disasm.py flags 0xCB arith/logic ALU sub-ops as `!BROKEN`, but no longer flags the byte mul/div pocket (CB 0x40..0x5F)."
+    "2026-12-19: retail Puyo Pop executes `add A,C` (CB 81) at 12 places (first 0x201086) and Metal Slug 1st Mission at 5 (first 0x244AE6), inside ordinary instruction streams (native emulator core with instruction coverage, real BIOS). A sold game cannot hang on it, so the old 'confirmed HW crash' (bisect_j8z13, 2026-03-22) was not caused by this instruction — like the D0 and link +N cases, the bisect blamed the wrong thing.",
+    "Byte mul/div with C source (CB 0x40..0x5F) is HW-cleared: hw_test_bytediv 2026-07-08, `div A,C` (CB 51) with WA=0x1F64/C=0x64 -> WA=0x2450.",
+    "Other byte-ALU prefixes (C8 W, C9 A, CA B, CC D, CD E, CE H, CF L sources) are used by CC900 production code.",
+    "ngpc_disasm.py no longer flags any CB sub-op `!BROKEN`: the 42 cleared sub-ops decode clean, the untested byte-ALU ones get `!SUSPECT`."
    ],
-   "validated_on_hw": true,
-   "validation_ref": "bisect_j8z13 (2026-03-22); byte mul/div cleared by hw_test_bytediv (2026-07-08)"
+   "validated_on_hw": false,
+   "validation_ref": "Retail coverage 2026-12-19 supersedes bisect_j8z13 (2026-03-22); byte mul/div cleared by hw_test_bytediv (2026-07-08)"
   },
   {
    "id": "LINK_XIY_N_GE_5",
@@ -891,6 +887,159 @@
    "notes": [],
    "validated_on_hw": true,
    "validation_ref": "Console test ROMs, 2026-12-15 (repeated passes, identical results)."
+  },
+  {
+   "id": "HIE_0x8000_BIT6_REQUIRED_FOR_TIMER0_HBLANK",
+   "opcode_pattern": "ld (0x8000),0x80",
+   "title": "0x8000 must keep HI.E (bit 6): write 0xC0, not 0x80, or Timer0 never sees an H-blank pulse",
+   "category": "memory_layout",
+   "severity": "silent_failure",
+   "symptoms": [
+    "Raster split or per-line DMA effect dead on the console although Timer0, its interrupt level (BIOS INTLVSET) and the vector are all correct",
+    "Works on emulators that generate the TI0 pulses without testing HI.E"
+   ],
+   "root_cause": "0x8000 bit 7 = VI.E (VBlank interrupt), bit 6 = HI.E: the K2GE only sends its H-blank pulses to Timer0's TI0 input when HI.E is set (K1GE manual 3-4-4; the K2GE manual marks the field reserved, the colour console still honours it). Writing 0x80 'to enable VBlank' clears HI.E.",
+   "affected_instructions": [
+    "ld (0x8000),0x80",
+    "HW_DISP_CTL = 0x80"
+   ],
+   "fixes": [
+    {
+     "op": "ld (0x8000),0x80",
+     "replacement": "ld (0x8000),0xC0 ; VBlank + HI.E, for any Timer0 raster or H-blank micro-DMA"
+    }
+   ],
+   "notes": [
+    "The BIOS INTLVSET call is still required; it is not sufficient alone.",
+    "Test harnesses should check that 0x8000 keeps 0xC0 for the whole frame."
+   ],
+   "validated_on_hw": true,
+   "validation_ref": "Console, 2026-12-06: two builds of the same raster test ROM differing by one byte (value loaded into 0x8000, 0x80 -> 0xC0); only 0xC0 shows the effect."
+  },
+  {
+   "id": "PRESCALER_T1_IS_20_83_US_NOT_1_302",
+   "opcode_pattern": "TREG2/TREG3 computed from 1.302 us",
+   "title": "The timer prescaler tick T1 is 20.83 us (128 CPU cycles, 48 kHz), not 1.302 us",
+   "category": "cpu_silicon",
+   "severity": "wrong_result",
+   "symptoms": [
+    "A timer-paced sample stream plays 16 times too slow",
+    "Notes claiming ~7 800 Z80 interrupts per second for TREG3 = 0x62"
+   ],
+   "root_cause": "phiT1 = fc/8 with fc = 384 kHz: 20.83 us per tick (128 CPU cycles at 6.144 MHz). The 1.302 us figure found in several homebrew notes is 16 times too short.",
+   "affected_instructions": [
+    "TREG values for timers clocked by phiT1"
+   ],
+   "fixes": [
+    {
+     "op": "TREG = 96 for 8 kHz (1.302 us model)",
+     "replacement": "TREG = 6 for 8 kHz (48 kHz / 6); TREG3 = 0x62 -> one match every 2.04 ms (~490/s)"
+    }
+   ],
+   "notes": [],
+   "validated_on_hw": true,
+   "validation_ref": "Console, 2026-12-19: a micro-DMA DAC stream paced by Timer2 at TREG2 = 6 plays at 8 kHz, correct pitch."
+  },
+  {
+   "id": "LINE_151_HAS_NO_HBLANK_PULSE",
+   "opcode_pattern": "Timer0/H-blank table of 152 entries",
+   "title": "The last visible line (151) gives no H-blank pulse",
+   "category": "cpu_silicon",
+   "severity": "wrong_result",
+   "symptoms": [
+    "A per-line table or a palette band that starts on line 151 is never served",
+    "A raster counter drifts when 153 pulses are expected"
+   ],
+   "root_cause": "152 H-blank pulses reach Timer0 per frame: line 198, then lines 0 to 150.",
+   "affected_instructions": [
+    "Timer0 H-blank interrupts",
+    "micro-DMA started by INTT0/INTT1"
+   ],
+   "fixes": [
+    {
+     "op": "152-entry table with entry 0 = line 0",
+     "replacement": "Arm in VBlank before line 198: entry 0 is sent on line 198. Write nothing that must change on line 151."
+    }
+   ],
+   "notes": [],
+   "validated_on_hw": false,
+   "validation_ref": "Measured in an emulator calibrated on console timing, 2026-12-20; test programs relying on it look right on a console."
+  },
+  {
+   "id": "INC_DEC_16_32_BIT_REGISTER_SETS_NO_FLAGS",
+   "opcode_pattern": "dec 1,bc / jr nz",
+   "title": "INC/DEC on a 16- or 32-bit register does not set the flags",
+   "category": "cpu_silicon",
+   "severity": "wrong_result",
+   "symptoms": [
+    "A loop closed by dec 1,bc + jr nz never ends, or ends at once"
+   ],
+   "root_cause": "Only the 8-bit register and memory forms of INC/DEC update the flags.",
+   "affected_instructions": [
+    "INC n,rr",
+    "DEC n,rr",
+    "INC n,xrr",
+    "DEC n,xrr"
+   ],
+   "fixes": [
+    {
+     "op": "dec 1,bc ; jr nz,loop",
+     "replacement": "djnz bc,loop  (or sub bc,1 / cp bc,0 before the jump)"
+    }
+   ],
+   "notes": [],
+   "validated_on_hw": false,
+   "validation_ref": "TLCS-900/H instruction set tables; emulator."
+  },
+  {
+   "id": "ONLY_TWO_PER_LINE_DMA_TRIGGERS",
+   "opcode_pattern": "DMA start vector 0x12 as a third per-line flow",
+   "title": "Only two per-line DMA triggers exist (Timer0 and Timer1)",
+   "category": "cpu_silicon",
+   "severity": "wrong_result",
+   "symptoms": [
+    "A third per-line DMA flow on Timer2 never follows the scanlines"
+   ],
+   "root_cause": "The H-blank pin feeds Timer0 only; Timer1 can cascade on Timer0. The Timer2 external input is not connected and Timer2 cannot cascade.",
+   "affected_instructions": [
+    "micro-DMA start vectors 0x10 and 0x11"
+   ],
+   "fixes": [
+    {
+     "op": "third table on another timer",
+     "replacement": "Group neighbouring registers in one 4-byte transfer (DMAM 0x0A), e.g. 0x8002-0x8005 or 0x8032-0x8035."
+    }
+   ],
+   "notes": [],
+   "validated_on_hw": false,
+   "validation_ref": "Hardware documentation and emulator; two simultaneous flows confirmed on console, 2026-12-21."
+  },
+  {
+   "id": "PER_LINE_TABLE_OFF_BY_ONE_LATCH",
+   "opcode_pattern": "per-line table mixing scroll and palette/window",
+   "title": "Scroll applies to the next line, palette and window to the current one",
+   "category": "cpu_silicon",
+   "severity": "wrong_result",
+   "symptoms": [
+    "Colours or window are one line off from the scroll in a per-line effect"
+   ],
+   "root_cause": "Scroll, sprite offset and plane priority written in H-blank are used on the next line; palettes, window and backdrop act on the line in progress.",
+   "affected_instructions": [
+    "0x8020-0x8021",
+    "0x8030",
+    "0x8032-0x8035",
+    "0x8002-0x8005",
+    "0x8300-0x83FF"
+   ],
+   "fixes": [
+    {
+     "op": "same index for both tables",
+     "replacement": "Entry i (table armed in VBlank): scroll/PO/priority -> line i; palette/window/backdrop -> line i-1. Shift one table by one entry."
+    }
+   ],
+   "notes": [],
+   "validated_on_hw": false,
+   "validation_ref": "Measured in an emulator calibrated on console timing, 2026-12-20; consistent with what is seen on console."
   }
  ]
 }

@@ -912,6 +912,19 @@ base value. DMA then *modulates* the background, rather than replacing all scrol
 
 ---
 
+### 12.8 Where a DMA Source Table May Live (Hardware-Confirmed)
+
+Micro-DMA sources confirmed on a real console, besides work RAM:
+
+- **Cartridge ROM, read directly.** Data reads from the cartridge cost like RAM reads, so
+  precomputed per-line tables (sprite offsets, iris shapes, sample streams) can stay in ROM:
+  no copy, no RAM. A table per animation frame is cheap in ROM.
+- **Z80 shared RAM, `0x7000..0x7FFF`.** The Z80 can compute the table while the main CPU
+  does something else (Audio, The Z80 Beyond Music). Each DMA read briefly holds the Z80.
+- **One word per line can set two adjacent byte registers** (PO.H + PO.V at `0x8020`,
+  SCR X + Y at `0x8032`/`0x8034`): one transfer, both values change on the same line.
+- Whatever the source, Timer0 only sees H-blank pulses if `0x8000` keeps HI.E (`0xC0`).
+
 ## 13. Raster Table Build Cost
 
 ### 13.1 The Problem: Sinusoidal Table Has CPU Cost
@@ -1206,3 +1219,4 @@ wait_ras:
 - [Game-Loop](../05_Systems/Game-Loop.md) — VBlank ISR structure, watchdog, frame budgets
 - [Tilemaps-and-Scrolling](Tilemaps-and-Scrolling.md) — Scroll register usage, tilemap layout
 - [Sprites-and-OAM](Sprites-and-OAM.md) — OAM DMA for mass sprite updates
+- [Per-Line DMA](../07_Advanced-Techniques/Per-Line-DMA.md) — Two register flows per scanline without CPU: gradients, free-form window mask, priority, latching.

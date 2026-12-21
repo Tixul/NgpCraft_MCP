@@ -502,3 +502,4 @@ become huge unsigned indices.
 - [Tilemaps and Scrolling](../03_Graphics/Tilemaps-and-Scrolling.md) — Tilemap layout, u8 overflow bug (§8.1), large map streaming
 - [Fixed-Point Math](Fixed-Point-Math.md) — Fixed-point arithmetic, FX_TO_INT, FX_ADD, etc.
 - [Gameplay Patterns](../06_Pipeline-and-Patterns/Gameplay-Patterns.md) — Enemy patterns, wave spawning, hitbox design
+- [CPU and Memory Techniques](../07_Advanced-Techniques/CPU-and-Memory-Techniques.md) — Hot code in RAM, overlays, collision scheduling, tile compression, compiler and assembly traps.

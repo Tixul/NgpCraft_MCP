@@ -3,6 +3,22 @@
 
 ## Unreleased
 
+- **Corpus: advanced techniques, nine new pages (2026-12-21).** `wiki/07_Advanced-Techniques/`: per-line DMA, more colours,
+  real-time rendering (rotation, mode 7, polygons), voxel terrain, Z80 coprocessor, sampled audio mixer, more than 64 sprites, CPU
+  and memory techniques, plus an overview with the proof status of each (console / emulator only), costs, resource map and failed
+  ideas. DENSE_INDEX: new section and keywords. `bugs_silicon.json`: `LINE_151_HAS_NO_HBLANK_PULSE`, `INC_DEC_16_32_BIT_REGISTER_SETS_NO_FLAGS`, `ONLY_TWO_PER_LINE_DMA_TRIGGERS`, `PER_LINE_TABLE_OFF_BY_ONE_LATCH`.
+
+- **Corpus + `ngpc_bug_check`: techniques confirmed on a real console (2026-12-20 doc pass).**
+  `0x8000` must keep HI.E (`0xC0`): with `0x80` Timer0 gets no H-blank pulse and raster / per-line DMA die on
+  hardware (Effects-and-Raster §6.5b, Hardware-Registers). Prescaler tick T1 = 20.83 µs (48 kHz), not 1.302 µs:
+  `TREG3 = 0x62` = one match every 2.04 ms, not ~7 800 IRQ/s (Hardware-Registers, Audio §1.7 / §10.1). New:
+  Audio §7.8 sampled sound by micro-DMA (one word to `0xA2` = both DACs, Timer2 at 8 kHz, ~2 % CPU), Audio §11
+  the Z80 beyond music (baked-PSG player in 377 bytes; the micro-DMA reads Z80 RAM, so the Z80 computes per-line
+  tables), Sprites-and-OAM §12 per-line PO.H/PO.V by DMA (128 sprites from 16 OAM entries, mirror, vertical
+  stretch), DMA §12.8 source tables in ROM or Z80 RAM, Tilemaps-and-Scrolling §9 bullets drawn into a scroll
+  plane (112 bullets + 56 sprites at 30 fps). `bugs_silicon.json`: `HIE_0x8000_BIT6_REQUIRED_FOR_TIMER0_HBLANK`,
+  `PRESCALER_T1_IS_20_83_US_NOT_1_302`. DENSE_INDEX updated.
+
 - **Vendored emulator core updated (2026-12-16): console-measured accuracy pass.** `vendor/emulator/cpp`
   carries the desktop core of 2026-12-16 (DLL SHA-1 `53796786`). Bus simulated per access, 30/30 console timing
   lines exact; LDIR/LDDR interruptible between items; DIV/DIVS overflow results as on silicon; PC bits 24-31 kept;

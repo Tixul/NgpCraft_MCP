@@ -58,7 +58,7 @@ function decodeBytes(input) {
 export const definition = {
   name: "ngpc_disasm",
   description:
-    "Disassemble TLCS-900/H code using the NgpCraft disassembler. Either pass a ROM file path (rom_path) — preferred — or raw bytes (bytes_hex / bytes_base64) which will be written to a temp file. Supports start/end address slice. Returns annotated ASM text. Requires Python 3 on the host.",
+    "Disassemble TLCS-900/H code using the NgpCraft disassembler. Either pass a ROM file path (rom_path) — preferred — or raw bytes (bytes_hex / bytes_base64) which will be written to a temp file. Supports start/end address slice. mode 'flow' (the default for a whole ROM; linear is the default with start/end or raw bytes) follows the code from the entry point (interrupt vectors, jump tables, code pointers in data) and prints the rest as data (about 30x shorter than 'linear'). map_path gives real function/variable names from a t900ld or tulink linker map. Returns annotated ASM text. Requires Python 3 on the host.",
   inputSchema: {
     type: "object",
     properties: {
@@ -83,11 +83,41 @@ export const definition = {
         type: "string",
         description: "End address as hex.",
       },
+      mode: {
+        type: "string",
+        enum: ["linear", "flow"],
+        description: "Default: flow for a whole ROM with a header (no start/end), linear for a range or raw bytes. flow: follow the code, the rest is shown as data. linear: decode every byte.",
+      },
+      map_path: {
+        type: "string",
+        description: "Linker map (t900ld.py or Toshiba tulink): names for labels; in flow mode its code sections are followed.",
+      },
+      seeds: {
+        type: "array",
+        items: { type: "string" },
+        description: "Flow mode: extra code entry points as hex (e.g. found with an emulator trace).",
+      },
+      syntax: {
+        type: "string",
+        enum: ["listing", "asm900"],
+        description: "listing (default): annotated listing. asm900: source that Toshiba asm900 + tulink re-assemble into the same bytes (whole ROM unless start).",
+      },
+      max_lines: {
+        type: "number",
+        description: "Cut the output after this many lines, saying how many were left out (default 20000, which keeps the server alive on a whole ROM; 0 = no limit).",
+      },
+      full_data: {
+        type: "boolean",
+        description: "Flow mode: list every data byte instead of summarising long runs.",
+      },
     },
   },
 };
 
-export async function handler({ rom_path, bytes_hex, bytes_base64, base, start, end }) {
+export async function handler({
+  rom_path, bytes_hex, bytes_base64, base, start, end, mode, map_path, seeds, full_data,
+  syntax, max_lines,
+}) {
   let target = rom_path;
   let tempDir = null;
   if (!target) {
@@ -104,6 +134,12 @@ export async function handler({ rom_path, bytes_hex, bytes_base64, base, start, 
   if (base) args.push("--base", base);
   if (start) args.push("--start", start);
   if (end) args.push("--end", end);
+  if (mode) args.push("--mode", mode);
+  if (map_path) args.push("--map", map_path);
+  for (const s of seeds ?? []) args.push("--seed", s);
+  if (full_data) args.push("--full-data");
+  if (syntax) args.push("--syntax", syntax);
+  args.push("--max-lines", String(max_lines ?? 20000));
   try {
     const text = await runScript(args);
     return {

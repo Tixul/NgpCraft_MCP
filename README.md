@@ -21,7 +21,7 @@ Install once, and every Claude Code / Cursor / Claude Desktop session gains the 
 
 ## Why this exists
 
-Writing NGPC code with an LLM today without context = hallucinated C99 constructs the compiler rejects, toolchain mis-encodes (a `D0` prefix wrongly emitted for a register op) and broken silicon opcodes (`add A,C` = `CB 81` C-source ALU), wrong ABI, forgotten `NGP_FAR` on ROM data, etc. The user ends up debugging on real hardware what should have been caught before code was written.
+Writing NGPC code with an LLM today without context = hallucinated C99 constructs the compiler rejects, toolchain mis-encodes (a `D0` prefix wrongly emitted for a register op) and broken silicon opcodes (`adc W,B` with W > 0), wrong ABI, forgotten `NGP_FAR` on ROM data, etc. The user ends up debugging on real hardware what should have been caught before code was written.
 
 
 ---
@@ -82,7 +82,7 @@ Restart the server after any corpus change: `ngpc_doc_search` indexes the corpus
 | `ngpc_png_to_sprite` | working | PNG → sprite C/H via NGPC_AssetTools.exportSprite |
 | `ngpc_png_to_tilemap` | working | PNG → tilemap C/H via NGPC_AssetTools.exportTilemap |
 | `ngpc_font_bake` | stub | PNG → NGPC 2bpp font data — bake pipeline lives outside the live editor |
-| `ngpc_disasm` | working | Disassemble ROM/byte range via ngpc_disasm.py bridge |
+| `ngpc_disasm` | working | Disassemble ROM/byte range via ngpc_disasm.py bridge; `mode: "flow"` follows the code, data shown as data (the default for a whole ROM; `linear` with start/end), `map_path` names labels from a linker map, `syntax: "asm900"` gives source that asm900 re-assembles into the same bytes |
 | `ngpc_emu_rom_info` | working | Parse ROM header + bootstrap reset state via NgpCraft emulator |
 | `ngpc_emu_native_run` | working | **Runs** the game on the native C++ core: load a player save state (`.s0`), hold buttons, advance frames, return registers + a beam-accurate screenshot. Needs a real `bios.bin`. |
 | `ngpc_emu_peek` | working | Read bytes from emulated memory bus |

@@ -498,6 +498,21 @@ HW_TRUN    |= 0x01u;          /* start Timer0                     */
 - For a single-band HUD split you normally do **not** want `TREG0 = 1` (every line) —
   see §6.6, which sets `TREG0` to the split scanline and fires the ISR once per frame.
 
+**Also keep HI.E set: write `0x8000 = 0xC0`, never `0x80` (hardware-confirmed).**
+Bit 7 of `0x8000` (VI.E) enables the VBlank interrupt; bit 6 (HI.E) lets the K2GE send
+its H-blank pulses to Timer0's TI0 input. A raster test ROM that armed Timer0 through
+`INTLVSET` exactly as above, but wrote `0x8000 = 0x80` "to enable VBlank", showed no
+per-line effect on a real NGPC Color; the same ROM with that one byte changed to `0xC0`
+worked. The BIOS call alone is not enough. The K1GE manual (3-4-4) describes HI.E; the
+K2GE manual marks the field reserved, but the colour console still honours it.
+
+- Timer0 counts those pulses whatever consumes them -- a CPU interrupt or a micro-DMA
+  channel -- so DMA raster effects need HI.E too (every DMA effect confirmed on hardware
+  so far runs with `0xC0`).
+- Some emulators generate the TI0 pulses whether HI.E is set or not: a ROM writing `0x80`
+  can pass every emulator test and fail on the console. Make your test harness check that
+  `0x8000` keeps both bits for the whole frame.
+
 **Table vs `SWI 1` — same mechanism, not a contradiction.** `BIOS_INTLVSET` is listed
 in [BIOS.md](../01_Hardware/BIOS.md) as a "Table `0xFFFE00`" call. That is the same
 thing: `swi 1` *is* the table dispatcher — it computes `pc = [0xFFFE00 + rw3*4]`, so
@@ -1091,3 +1106,5 @@ profile → double-buffer → depth→zoom relief sprites → optional per-band 
 - [Tilemaps-and-Scrolling.md](Tilemaps-and-Scrolling.md) — SCR1/SCR2 scroll registers, tilemap entry format
 - [Hardware-Registers.md](../01_Hardware/Hardware-Registers.md) — HW_WIN registers, Timer0/1 (T01MOD, TREG0, TRUN)
 - [Game-Loop.md](../05_Systems/Game-Loop.md) — VBlank ISR structure, DMA stop rules, frame budget
+- [Per-Line DMA](../07_Advanced-Techniques/Per-Line-DMA.md) — Two register flows per scanline without CPU: gradients, free-form window mask, priority, latching.
+- [Real-Time Rendering](../07_Advanced-Techniques/Realtime-Rendering.md) — Sprite rotation and scaling, a mode 7 floor at 60 fps, filled polygons without drawing a pixel.

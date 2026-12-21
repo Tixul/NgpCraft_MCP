@@ -100,7 +100,10 @@ Byte format for register 6:
 
 ### 1.7 Timer3 — Z80 Interrupt Source
 
-Timer3 (T03) is reserved as the interrupt source for the Z80 CPU (IM1 mode, ~7.8 kHz).
+Timer3 (T03) is reserved as the interrupt source for the Z80 CPU (IM1 mode). With the usual
+`TREG3 = 0x62` the timer matches every 98 × 20.83 µs ≈ 2.04 ms (~490 per second) -- not
+~7.8 kHz as older notes say: they assumed a 1.302 µs tick, 16 times too short (the tick is
+φT1 = 128 CPU cycles, confirmed on hardware).
 Stopping the Timer3 prescaler is prohibited (disrupts serial communication).
 When using the SNK or Z80 sound driver, do not use Timer3 for gameplay purposes.
 
@@ -805,6 +808,57 @@ using only register-autoincrement — no address calculation per write.
 
 ---
 
+### 7.8 Sampled Sound (DAC) by Micro-DMA — Zero CPU per Sample (Hardware-Confirmed)
+
+A stereo 8 kHz sample stream can be played with **no CPU instruction per sample**: a timer
+paces a micro-DMA channel that writes straight into the DAC. Confirmed on a real console;
+cost about **2 % of the CPU** (134 transfers of ~16 cycles per frame).
+
+**One word = one stereo sample.** The two 6-bit DACs sit at `0x00A2`/`0x00A3`. A **16-bit
+write to `0x00A2` feeds both** (official sound-simulator documentation: *"If word accessed,
+write is initiated on both sides of L/R DAC"*). So one DMA transfer of one word plays one
+stereo sample, and the sample table is simply a list of `(right, left)` byte pairs. Silence
+is mid-scale: `0x8080`.
+
+**Pacing: Timer2 at 8 kHz.** Timer2 in 8-bit interval mode, clocked by φT1 (48 kHz):
+
+```c
+HW_T23MOD = (u8)((HW_T23MOD & 0x3C) | 0x01);  /* Timer2: 8-bit interval, clock = phiT1   */
+HW_TREG2  = 6;                                /* 48 kHz / 6 = 8 kHz                      */
+HW_TRUN  |= 0x84;                             /* prescaler + Timer2                      */
+/* INTT2 stays at interrupt level 0: only the micro-DMA consumes its requests. */
+```
+
+**The channel (asm, from VBlank or at start).** Mode 9 = word transfer, destination fixed,
+source incremented. The source may be read **straight from the cartridge** (data reads from
+the cartridge cost like RAM reads), so a sample bank needs no RAM.
+
+```asm
+        ldb   (0x7C),0              ; DMA0V = 0: channel 0 has no start vector while we set it
+        ld    xwa,SAMPLES           ; table of words in ROM (or RAM)
+        ldcl  dmas0,xwa
+        ld    xwa,0xA2              ; both DACs
+        ldcl  dmad0,xwa
+        ld    wa,COUNT              ; number of stereo samples (16-bit count)
+        ldcw  dmac0,wa
+        ld    a,9                   ; word, source++
+        ldcb  dmam0,a
+        ldb   (0x7C),0x12           ; start vector = INTT2 (Timer2)
+```
+
+- Before arming, drop a stale timer request (write 0 to the timer's request flag) and let a
+  1-byte dummy transfer swallow one that would still be pending -- otherwise the first
+  sample can go out at once, or the stream starts one request late.
+- `DMAC0` counts down to 0; read it (`ldcw hl,dmac0`) to know how far the stream is. Re-arm
+  (VBlank or INTTC0) for streams longer than one count.
+- The music keeps running on the Z80 with the PSG; the DMA costs the main CPU only its bus
+  cycles.
+
+**Not yet settled on hardware** (do not rely on them): which of `0xA2`/`0xA3` comes out on
+the left (the official simulator documentation says `0xA3` = left), whether the DAC and the
+PSG are heard together without putting the PSG in reset, and which 6 of the 8 bits the DAC
+keeps.
+
 ## 8. Path C — Official SNK K1Sound Driver
 
 This path uses the binary `K1SND.DRV` (Z80) + `K1SLIB.REL` (TLCS-900 library) from the official
@@ -927,7 +981,9 @@ games do, not what the hardware merely allows.
 | Refreshes per video frame | **~4.1** |
 
 All 20 titles configure the same Z80 interrupt: `TRUN = 0x88`, `TREG3 = 0x62`, i.e.
-98 × 1.302 µs ≈ **7 837 IRQ/s**.
+98 × 20.83 µs ≈ **2.04 ms between timer matches (~490 per second)**. An earlier version of
+this page said 1.302 µs and 7 837 IRQ/s -- 16 times off: the tick is φT1 = 128 CPU cycles,
+confirmed on hardware. The ~245 Hz refresh measured above is exactly half the match rate.
 
 The interrupt itself plays no music. In the official SNK driver its handler only does:
 
@@ -1079,6 +1135,56 @@ two semitones at C6.
 
 ---
 
+## 11. The Z80 Beyond Music (Hardware-Confirmed)
+
+The Z80 is mostly idle: a full music driver measured at ~97 % free. Its scarce resource is
+its 4 KB of RAM, not its time. Two uses confirmed on a real console:
+
+### 11.1 An ultralight player: the music is baked
+
+Record, frame by frame, the writes the real driver makes to the PSG (an emulator log is
+enough), compact them, and let the Z80 only **replay** them: read a byte, write it to the
+PSG. No envelopes, vibrato or sequencer left on the Z80.
+
+- Stream format: `0x00` end of frame; `0x01..0x3F` *n* bytes for port `0x4001`;
+  `0x41..0x7F` *n* bytes for port `0x4000`; `0x80 | k` this frame and the next *k* are empty.
+- The main CPU fills a **256-byte ring** in Z80 RAM during VBlank, copying from the
+  cartridge (2.5 bytes per frame on average, 64 at most).
+- Measured: player 109 bytes + ring 256 = **377 bytes of Z80 RAM** (a full driver: 2.3 KB
+  for the same song); Z80 ~100 % free on average, 89.5 % in the heaviest frame; output
+  identical, frame by frame, to the original driver.
+- **Write the Z80's frame tick FIRST in VBlank, then copy the ring.** Written after the
+  copy, it arrives late on copy frames, and heavy frames get split in two.
+- Limits: no sound effects (the stream is fixed -- a second priority stream per voice is
+  needed), no tempo change or transposition at run time.
+
+### 11.2 The Z80 as a raster coprocessor
+
+The Z80 cannot see the video chip, **but the main CPU's micro-DMA can read Z80 RAM**
+(`0x7000..0x7FFF`). So:
+
+1. each frame the Z80 computes, in its own RAM, a 152-word per-line table (e.g. SCR2 X/Y);
+2. the H-blank micro-DMA copies it, line by line, to the scroll registers;
+3. the main CPU only re-arms the channel in VBlank.
+
+Two tables in Z80 RAM (double buffer): the Z80 writes one while the DMA reads the other.
+The same Z80 keeps playing the music (ultralight player above).
+
+Measured: a wave, a curving road and a magnifier band cost 31-48 % of the main CPU when
+computed in C; computed by the Z80 they cost the main CPU nothing visible, while the Z80
+stays 57 % free in its worst frame. Each DMA read briefly holds the Z80; music stayed clean
+on the console.
+
+- **Enable interrupts at the start of a VBlank** (wait for `0x8010` bit 6) at boot.
+  Otherwise the VBlank pending during initialisation fires mid-frame and the first table is
+  armed ~100 lines late.
+- On the Z80, per-line parameters (amplitude...) are best set by self-modifying code (a
+  relative jump that skips 0..3 shift steps): zero tests per line.
+- Any per-line effect that can be computed (wave, road, zoom band, heat haze, palette fade
+  per line) leaves the main CPU's budget this way.
+
+---
+
 ## Quick Reference
 
 | Item | Value | Notes |
@@ -1116,3 +1222,5 @@ two semitones at C6.
 - [Game Loop](../05_Systems/Game-Loop.md) — VBlank ISR structure, frame-locked update model
 - [Build Toolchain](../02_CPU-and-Toolchain/Build-Toolchain.md) — Z80 driver build, `sounds.c` integration
 - [Storage and Saves](../05_Systems/Storage-and-Saves.md) — Flash save (unrelated to audio but useful for high score data)
+- [Sampled Audio Mixer](../07_Advanced-Techniques/Sampled-Audio-Mixer.md) — Five stereo sample voices plus PSG music.
+- [Z80 Coprocessor](../07_Advanced-Techniques/Z80-Coprocessor.md) — Light masks, path finding, bullets and an arcade road computed by the sound CPU, with music.

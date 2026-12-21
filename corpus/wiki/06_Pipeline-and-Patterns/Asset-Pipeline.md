@@ -396,3 +396,5 @@ asset**: the peak depended on the chosen car (458 vs 461 vs 494 of 512).
 - [Build Toolchain](../02_CPU-and-Toolchain/Build-Toolchain.md) — NGP_FAR rules, linker order bug, Makefile integration
 - [Sprites and OAM](../03_Graphics/Sprites-and-OAM.md) — Sprite asset export, metasprite format
 - [Colors and Palettes](../03_Graphics/Colors-and-Palettes.md) — RGB444 palette format, palette slot layout
+- [CPU and Memory Techniques](../07_Advanced-Techniques/CPU-and-Memory-Techniques.md) — Hot code in RAM, overlays, collision scheduling, tile compression, compiler and assembly traps.
+- [More Colours](../07_Advanced-Techniques/More-Colours.md) — Second plane as a colour layer, palette bands (also with vertical scrolling), alternating images.

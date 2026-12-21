@@ -82,7 +82,7 @@ indeterminate result on the console, usually the "right" answer on emulators (Bu
 
 **Codegen must avoid** — toolchain mis-encode (NOT silicon): emitting a `D0`-prefix
 byte for a word register op (`D0..D7` is the WORD MEMORY family; use `D8` word reg-direct
-/ `E8` long). **Silicon-broken:** `adc W,B` with W>0; `CB` C-source arith/logic ALU (`add A,C`=`CB 81`; NOT byte mul/div `CB 40..5F`, HW-safe 2026-07-08);
+/ `E8` long). **Silicon-broken:** `adc W,B` with W>0; (`CB 81` = `add A,C` is NOT broken: retail Puyo Pop / Metal Slug run it, 2026-12-19; untested `CB` sub-ops stay suspect);
 `srl A,XDE` with A=0 (zeroes XDE). NOT silicon bugs (2026-12-15): `link XIY,+N`
 (a positive frame folds onto the saved XIY, Toshiba semantics, HW-confirmed: use `link XIY,-N`);
 `D8..DF` `0xB8..0xBF` is `EX R,r`, not a gap. (Note: `D8..DF` `ld`/add/adc/sub/sbc/
@@ -105,6 +105,10 @@ load are lost unless the VBlank ISR latches them (Input §7.5).
 TLCS-900 never touches the T6W28 PSG directly — the **Z80** owns sound. Mailbox:
 `0x00B8` run control (`0xAAAA` stop / `0x5555` start), `0x00BA` write 1 = Z80 NMI,
 `0x00BC` 1-byte command (fast cmds echo `cmd XOR 0xFF`).
+Timer prescaler tick T1 = **20.83 µs** (48 kHz), not 1.302 µs (`TREG3 = 0x62` = ~490 matches/s).
+Sampled sound: one word to `0x00A2` feeds both DACs; a Timer2-paced micro-DMA plays 8 kHz stereo
+at ~2 % CPU (Audio §7.8). The micro-DMA can READ Z80 RAM: the Z80 can compute per-line tables
+and replay a baked PSG stream in 377 bytes (Audio §11).
 
 ## Toolchain
 
@@ -115,7 +119,7 @@ Open-source: `t900cc` / `t900as` / `t900ld` / `ngpc_romtool`. Runtime helpers `C
 
 ## Top gotchas
 
-color-0-transparent (use index 2) · forgot `NGP_FAR` on ROM data · missing watchdog kick ·
+`0x8000` must be `0xC0` (HI.E): with `0x80` Timer0 gets no H-blank pulse on hardware, raster and per-line DMA die (emulators often hide it) · color-0-transparent (use index 2) · forgot `NGP_FAR` on ROM data · missing watchdog kick ·
 `u8 * const` silent overflow (cast to `s16` first) · `u8 + u8` is ALSO summed on 8 bits
 (cast every operand) · `int` constants are 16-bit (`512*256` = 0) · array sizes rounded to
 even · the Makefile does not track headers (stale objects, green build) ·
@@ -135,6 +139,18 @@ in two), return + verify the stub status
 
 ---
 
+## Advanced techniques (proof status in the Overview page)
+
+- Only 2 per-line DMA triggers: vector `0x10` (Timer0 = every H-blank) and `0x11` (Timer1 cascaded). Line 151 gives no pulse. No third flow.
+- Entry i of a table armed in VBlank: scroll / PO / priority show on line i; palette, window, backdrop on line i-1.
+- Interrupt priority registers `0x70..0x7A`: write constants, never read-modify-write.
+- Still picture: the second plane as a colour layer is the big gain, at 0 % CPU. Palette bands: use ONE backdrop for the whole picture.
+- 5 sample voices: 4 buffers of 160 words, Timer2 at 8 kHz on DMA channel 2, signed samples up to +/-25, 14-25 % CPU.
+- Z80: read READY, write parameters then the tick, arm the DMA before line 198. One heavy job at a time.
+- Texture: 256-byte rows aligned on 64 KB, integer parts of v:u form the address. Mode 7 at 60 fps: draw into the hidden tile set, 3 levels of detail.
+- Hot code in RAM: x1.6 to 1.83 measured on console; leave tables in the cartridge (data reads cost the same).
+- `dec 1,bc` sets no flag: use `djnz bc,label`.
+
 ## Page index (full detail under `wiki/`)
 
 **Hardware**
@@ -148,12 +164,12 @@ in two), return + verify the stub status
 
 **Graphics**
 - `wiki/03_Graphics/Overview.md` — K2GE pipeline; pseudo-3D perspective lookup.
-- `wiki/03_Graphics/Sprites-and-OAM.md` — OAM, metasprites, flip bits, 64-sprite budget, chaining.
-- `wiki/03_Graphics/Tilemaps-and-Scrolling.md` — SCR1/SCR2, 32x32 layout, stride blit, scroll inversion, HUD-as-tilemap.
+- `wiki/03_Graphics/Sprites-and-OAM.md` — OAM, metasprites, flip bits, 64-sprite budget, chaining, per-line PO.H/PO.V by DMA (128 sprites from 16 OAM entries, mirror, vertical stretch).
+- `wiki/03_Graphics/Tilemaps-and-Scrolling.md` — SCR1/SCR2, 32x32 layout, stride blit, scroll inversion, HUD-as-tilemap, bullets drawn into a scroll plane (112 bullets + 56 sprites at 30 fps).
 - `wiki/03_Graphics/Colors-and-Palettes.md` — RGB444, color-0 transparency fix, palette regions.
 - `wiki/03_Graphics/Effects-and-Raster.md` — raster/HBlank effects, palette FX, bitmap, text, one-split HUD pattern.
 - `wiki/03_Graphics/Pseudo-3D-Road.md` — forward-view racer: two measured engines, track format, corners that arrive (per-scanline look-ahead, double integration, distance blend), full hill recipe + acceptance bench, the five causes of a flickering horizon, objects on the road (1/d, priority, contact in world units), driving model, CPU budget, symptom→cause table.
-- `wiki/03_Graphics/DMA.md` — MicroDMA, raster DMA, DMAM encoding, INTTC0 auto-rearm, safe start/wait, inline-asm sequences.
+- `wiki/03_Graphics/DMA.md` — MicroDMA, raster DMA, DMAM encoding, INTTC0 auto-rearm, safe start/wait, inline-asm sequences, source tables in ROM or Z80 RAM.
 - `wiki/03_Graphics/VRAM-Queue.md` — queued VRAM updates, LDIRW CMD_COPY contract.
 
 **Audio**
@@ -175,6 +191,17 @@ in two), return + verify the stub status
 - `wiki/06_Pipeline-and-Patterns/Translating-Commercial-ROMs.md` — translating an existing game: 4 MiB / second chip, the FF end-of-chip zone is the save, save block moves with chip size, follow the script interpreter, reference forms and false pointer sites, jump-out text blocks, VWF, accents, shared tiles, palette per cell, mono+colour, identity build, IPS release.
 - `wiki/06_Pipeline-and-Patterns/Gameplay-Patterns.md` — state machines, pacing, genre patterns (shmup/platformer/puzzle/grid/racing/adventure/roguelike-procgen), imposed proportions vs random draws, difficulty quantiles, ghost car in 8 bytes/track, QR code in 16 tiles, entity management.
 
+**Advanced Techniques**
+- `wiki/07_Advanced-Techniques/Overview.md` — What runs on a real console, what is emulator only, costs, resource map, rules for combining, failed ideas, credits.
+- `wiki/07_Advanced-Techniques/Per-Line-DMA.md` — Two register flows per scanline without CPU: gradients, free-form window mask, priority, latching.
+- `wiki/07_Advanced-Techniques/More-Colours.md` — Second plane as a colour layer, palette bands (also with vertical scrolling), alternating images.
+- `wiki/07_Advanced-Techniques/Realtime-Rendering.md` — Sprite rotation and scaling, a mode 7 floor at 60 fps, filled polygons without drawing a pixel.
+- `wiki/07_Advanced-Techniques/Voxel-Terrain.md` — Flying over a relief: cheap rays, frame-rate control, objects, readability, textured and oblique versions.
+- `wiki/07_Advanced-Techniques/Z80-Coprocessor.md` — Light masks, path finding, bullets and an arcade road computed by the sound CPU, with music.
+- `wiki/07_Advanced-Techniques/Sampled-Audio-Mixer.md` — Five stereo sample voices plus PSG music.
+- `wiki/07_Advanced-Techniques/Sprites-Beyond-64.md` — Recycling OAM entries and palettes, moving chain roots, software sprites.
+- `wiki/07_Advanced-Techniques/CPU-and-Memory-Techniques.md` — Hot code in RAM, overlays, collision scheduling, tile compression, compiler and assembly traps.
+
 ## Keyword router
 
 scroll/parallax/HUD freeze -> Tilemaps, Effects-and-Raster · sprite/OAM/metasprite/flip -> Sprites-and-OAM ·
@@ -190,4 +217,7 @@ racer/road/pseudo-3D/horizon/hill/corner/shear/rival -> Pseudo-3D-Road ·
 QR/ghost/time attack/obstacle placement -> Gameplay-Patterns · accents/glyphs -> Localization ·
 pause screen/transition/black frames -> Game-Loop ·
 translation/romhack/fan translation/IPS/pointer/font hack/VWF -> Translating-Commercial-ROMs ·
-stack overflow/write log/code in RAM/frame budget/Z80 RAM -> Measuring-Performance §4.10-6.5.
+stack overflow/write log/code in RAM/frame budget/Z80 RAM -> Measuring-Performance §4.10-6.5 ·
+mode 7/rotation/scaling/polygon/3D -> Realtime-Rendering · voxel/terrain/flight -> Voxel-Terrain · window mask/gradient/fog/per-line -> Per-Line-DMA ·
+palette bands/more colours/flicker/translucent -> More-Colours · PCM/mixer/samples/voices -> Sampled-Audio-Mixer · path finding/bullets on Z80 -> Z80-Coprocessor ·
+more than 64 sprites/multiplex -> Sprites-Beyond-64 · overlay/tile compression/pose cache/collision wheel -> CPU-and-Memory-Techniques.

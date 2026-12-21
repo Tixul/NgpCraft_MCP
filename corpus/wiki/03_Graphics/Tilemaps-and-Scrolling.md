@@ -1191,6 +1191,54 @@ Apply in both `ngpng_queue_plane_stream` and `ngpng_apply_plane_scroll`.
 
 ---
 
+## 9. Drawing Many Bullets into a Scroll Plane (Hardware-Validated)
+
+A bullet-hell needs dozens of bullets; the NGPC has 64 sprites in all. Drawing the enemy
+bullets **into a scroll plane** instead leaves every sprite to the game. A full level built
+this way held **112 bullets + 56 sprites at a fixed 30 fps on a real console**.
+
+**The idea.** SCR2 keeps the scrolling background. SCR1, in front, is the **canvas**: each
+bullet is drawn by putting tiles in SCR1's map. The bullet count is limited only by CPU time.
+
+**Pre-shifted atlas.** A 4×4 bullet can sit at any of 64 pixel offsets inside an 8×8 cell,
+and then covers 1, 2 or 4 cells (cell, right, below, diagonal). A generator cuts the piece
+that falls in each cell for every offset; identical pieces are shared: **113 tiles**. Two
+tables go with it:
+- a LUT (offset `dy*8+dx` → 4 tile numbers, 0 = nothing; a flag bit marks multi-cell cases);
+- per tile, its first non-empty row and its 4 useful rows (a merge only combines 4 rows).
+
+**Merges.** Two bullets in one cell need a tile holding both: build it in RAM by OR-ing the
+pixels. Choose colours so OR works: edge = 1, core = 2, overlap = 3 (drawn like the core).
+Cap the merges per step (96 here; 54 seen at worst) and count drops.
+
+**Rebuild every step, upload in VBlank.** Each step: clear the RAM copy of the map, move
+every bullet, redraw it. No selective erase -- simpler, and the cost stays proportional to
+the bullet count (~0.9 scanline per bullet). The map and merged tiles are copied to VRAM
+**only during VBlank** (`ldirw` blocks): no tearing.
+
+**Hit test by reading the plane.** To know if the ship is hit, read the pixels under its 2×2
+core in the RAM map (tile → atlas or merged tile → pixel): 4 reads, **independent of the
+bullet count**.
+
+**Priority.** Sprites between the planes (priority 10): background behind, bullets in front
+-- a bullet stays readable even over a boss.
+
+**What the profile said.** The bullet plane was cheap; the game logic in C running from the
+cartridge was the ceiling (player shots vs targets, a function call per sprite). Hot loops
+in assembler copied to RAM, sprites written by a macro instead of a function, and a
+**fixed 30 fps** (one step every 2 VBlanks, speeds doubled) gave a game that never slows
+down at random.
+
+**VBlank guard.** After waiting for the VBlank, if the current line (`0x8009`) is not in
+152..158, the step arrived too late for the upload to fit: skip to the next VBlank (count it)
+rather than write during the display. At 30 fps, read the pad once per step: a press shorter
+than 2 frames can be missed.
+
+**Limits.** One bullet shape and one colour for all plane bullets (two colours are possible
+with pixel values 1 and 2 as two bullet kinds); merges per step are capped.
+
+---
+
 ## Quick Reference
 
 | Item | Value | Notes |
@@ -1241,3 +1289,5 @@ Apply in both `ngpng_queue_plane_stream` and `ngpng_apply_plane_scroll`.
 - [DMA.md](DMA.md) — MicroDMA for per-scanline scroll raster effects
 - [Game-Loop.md](../05_Systems/Game-Loop.md) — VBlank pipeline: when to push scroll registers vs stream tiles
 - [Colors-and-Palettes.md](Colors-and-Palettes.md) — RGB444 format, palette management
+- [More Colours](../07_Advanced-Techniques/More-Colours.md) — Second plane as a colour layer, palette bands (also with vertical scrolling), alternating images.
+- [Voxel Terrain](../07_Advanced-Techniques/Voxel-Terrain.md) — Flying over a relief: cheap rays, frame-rate control, objects, readability, textured and oblique versions.

@@ -311,3 +311,4 @@ See [Effects-and-Raster.md](Effects-and-Raster.md) for the full ngpc_palfx API.
 - [Tilemaps-and-Scrolling.md](Tilemaps-and-Scrolling.md) — `set_color_direct()`, palette slot in tilemap entry
 - [Sprites-and-OAM.md](Sprites-and-OAM.md) — Sprite palette index in OAM, per-sprite transparency
 - [Asset-Pipeline.md](../06_Pipeline-and-Patterns/Asset-Pipeline.md) — Export tool palette generation, `--fixed-palette` flag
+- [More Colours](../07_Advanced-Techniques/More-Colours.md) — Second plane as a colour layer, palette bands (also with vertical scrolling), alternating images.

@@ -1337,12 +1337,107 @@ const NGPC_Interp = (() => {
     return src.slice(toks[a].i, last.i + last.v.length).replace(/\s+/g, ' ');
   }
 
+  // Function prototypes and bodies, for the HW-6 call / return contexts.
+  //   params: name → [{ type, ptr } | null, …]   (null entry = unknown param;
+  //           null map value = the name is declared with different lists)
+  //   bodies: [{ open, close, ret: { type, ptr } }]   (definitions only)
+  // Only top-level declarations (brace depth 0) are read, so calls inside
+  // bodies are never mistaken for prototypes.
+  function collectCFunctions(toks, ctx) {
+    const params = new Map(), bodies = [];
+    const isType = (t) => t && t.t === 'id' &&
+      (CC900_PRIM[t.v] || ctx.userTypes.has(t.v) || t.v === 'void');
+    const parseParams = (a, b) => {
+      const list = [];
+      let depth = 0, start = a;
+      const flush = (end) => {
+        if (end <= start) return;
+        let type = null, ptr = 0, fnptr = false;
+        for (let j = start; j < end; j++) {
+          const v = toks[j].v;
+          if (v === '*') ptr++;
+          else if (v === '[') ptr++;
+          else if (v === '(') fnptr = true;
+          else if (!type && isType(toks[j])) type = v;
+        }
+        list.push(type && !fnptr ? { type, ptr } : null);
+      };
+      for (let j = a; j < b; j++) {
+        const v = toks[j].v;
+        if (v === '(' || v === '[') depth++;
+        else if (v === ')' || v === ']') depth--;
+        else if (v === ',' && depth === 0) { flush(j); start = j + 1; }
+      }
+      flush(b);
+      if (list.length === 1 && list[0] && list[0].type === 'void' && !list[0].ptr) return [];
+      return list;
+    };
+    let depth = 0;
+    for (let k = 0; k < toks.length; k++) {
+      const v = toks[k].v;
+      if (v === '{') { depth++; continue; }
+      if (v === '}') { depth--; continue; }
+      if (depth !== 0 || !isType(toks[k])) continue;
+      let j = k + 1, stars = 0;
+      while (toks[j] && (toks[j].v === '*' || CC900_QUALIFIERS.test(toks[j].v))) {
+        if (toks[j].v === '*') stars++;
+        j++;
+      }
+      const name = toks[j];
+      if (!name || name.t !== 'id' || isType(name) || CC900_KEYWORDS.has(name.v)) continue;
+      if (!toks[j + 1] || toks[j + 1].v !== '(') continue;
+      const close = matchClose(toks, j + 1);
+      if (close < 0) continue;
+      const list = parseParams(j + 2, close);
+      const sig = JSON.stringify(list);
+      if (!params.has(name.v)) params.set(name.v, { list, sig });
+      else if (params.get(name.v) && params.get(name.v).sig !== sig) params.set(name.v, null);
+      if (toks[close + 1] && toks[close + 1].v === '{') {
+        const end = matchClose(toks, close + 1);
+        if (end > 0) {
+          bodies.push({ open: close + 1, close: end, ret: { type: toks[k].v, ptr: stars } });
+          depth++; k = close + 1;
+        }
+      }
+      // Skip past the declarator so `u16 f(u8 a), g(u8 b);` style lists and
+      // the parameter tokens are not rescanned as declarations.
+      if (k < close) k = close;
+    }
+    return { params, bodies };
+  }
+
+  // Prototypes of the read-only template headers baked into project_data.js
+  // (NGPC_PROJECT_DATA). Parsed once; empty when that file is not loaded.
+  let _templateParams = null;
+  function templateFunctionParams(ctx) {
+    if (_templateParams) return _templateParams;
+    _templateParams = new Map();
+    const data = (typeof globalThis !== 'undefined' && globalThis.NGPC_PROJECT_DATA) ||
+                 (typeof NGPC_PROJECT_DATA !== 'undefined' ? NGPC_PROJECT_DATA : null);
+    if (!Array.isArray(data)) return _templateParams;
+    for (const f of data) {
+      if (!f || typeof f.path !== 'string' || !f.path.endsWith('.h')) continue;
+      const src = String(f.content).replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/[^\n]*/g, ' ');
+      const { params } = collectCFunctions(tokenizeC(src), ctx);
+      for (const [name, decl] of params) {
+        if (decl && !_templateParams.has(name)) _templateParams.set(name, decl);
+      }
+    }
+    return _templateParams;
+  }
+
   // HW-6 — 8-bit arithmetic widened too late (cc900 skips integer promotion).
   //
   // Contexts checked (where a wide result is expected):
   //   (WIDE)( expr )            explicit widening cast of a parenthesised expr
   //   wide_var = / += / -= expr
-  // Not checked yet: function arguments, return values.
+  //   return expr;              in a function returning a wide type
+  //   f(..., expr, ...)         argument bound to a wide parameter (prototype
+  //                             visible in the source or an included header)
+  // The last two were measured with cc900 -S -O3 -Nb2 (2026-12-19): the code
+  // is the same as for an assignment, `add L,(_b)` / `add A,(_b)` then `extz`,
+  // and `sll 0x4,A` for `a << 4` passed to a u16 parameter. A u32 parameter
+  // gets `add A,(_b) ; ld W,0 ; extz XWA`: wrong the same way.
   function lintNarrowArith(src, toks, ctx, errors) {
     const seen = new Set();
     const report = (k, a, b, op) => {
@@ -1400,6 +1495,66 @@ const NGPC_Interp = (() => {
         }
         const op = narrowArithOp(analyzeCRange(toks, k + 2, j, ctx));
         if (op) report(k, k + 2, j, op);
+      }
+    }
+
+    const wide = (p) => {
+      if (!p || p.ptr) return false;
+      const prim = CC900_PRIM[p.type];
+      return !!prim && prim.b > 8;
+    };
+    const fns = collectCFunctions(toks, ctx);
+    // Template API prototypes (ngpc_gfx_put_tile(..., u16 tile, ...) etc.)
+    // when the program does not #include them or no resolver was given.
+    for (const [name, decl] of templateFunctionParams(ctx)) {
+      if (!fns.params.has(name)) fns.params.set(name, decl);
+    }
+    // (C) return expr;  inside a function whose return type is wide.
+    for (const body of fns.bodies) {
+      if (!wide(body.ret)) continue;
+      for (let k = body.open + 1; k < body.close; k++) {
+        if (toks[k].v !== 'return') continue;
+        let depth = 0, j = k + 1;
+        for (; j < body.close; j++) {
+          const v = toks[j].v;
+          if (v === '(' || v === '[') depth++;
+          else if (v === ')' || v === ']') depth--;
+          else if (depth === 0 && v === ';') break;
+        }
+        let a = k + 1, b = j;
+        // `return (expr);` — look inside the redundant parentheses.
+        if (toks[a] && toks[a].v === '(' && matchClose(toks, a) === b - 1) { a++; b--; }
+        if (a >= b) continue;
+        const op = narrowArithOp(analyzeCRange(toks, a, b, ctx));
+        if (op) report(k, a, b, op);
+      }
+    }
+    // (D) f(..., expr, ...)  argument bound to a wide parameter.
+    let depth = 0;
+    for (let k = 0; k < toks.length; k++) {
+      const v = toks[k].v;
+      if (v === '{') depth++;
+      else if (v === '}') depth--;
+      if (depth === 0 || toks[k].t !== 'id') continue;
+      if (!toks[k + 1] || toks[k + 1].v !== '(') continue;
+      const decl = fns.params.get(toks[k].v);
+      if (!decl) continue;
+      const prev = toks[k - 1];
+      if (prev && (prev.v === '.' || prev.v === '->')) continue;
+      const close = matchClose(toks, k + 1);
+      if (close < 0) continue;
+      let argIdx = 0, start = k + 2, d = 0;
+      for (let j = k + 2; j <= close; j++) {
+        const t = toks[j].v;
+        if (j < close && (t === '(' || t === '[' || t === '{')) { d++; continue; }
+        if (j < close && (t === ')' || t === ']' || t === '}')) { d--; continue; }
+        if (j === close || (d === 0 && t === ',')) {
+          if (j > start && wide(decl.list[argIdx])) {
+            const op = narrowArithOp(analyzeCRange(toks, start, j, ctx));
+            if (op) report(start, start, j, op);
+          }
+          argIdx++; start = j + 1;
+        }
       }
     }
   }

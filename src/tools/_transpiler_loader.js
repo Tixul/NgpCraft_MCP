@@ -33,6 +33,7 @@ const LOAD_ORDER = [
   "psg.js",        // PSG state model — Node-safe (init() guards on `window`); event log usable headless
   "font_data.js",
   "font.js",
+  "project_data.js", // template headers: the HW-6 lint reads their prototypes
   "interpreter.js",
   "asset_tools.js",
   "vdp.js",        // framebuffer renderer; renderToPixels() = headless path (no canvas needed)

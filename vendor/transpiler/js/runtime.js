@@ -706,9 +706,12 @@ const NGPC_Runtime = (() => {
     }
   }
 
-  // ngpc_load_sysfont: mimic the BIOS SYSFONTSET call. Writes the 96 printable
-  // ASCII glyphs into tile RAM with tile index = ASCII code, matching the
-  // convention `ngpc_text_print` uses (template ngpc_text.c).
+  // ngpc_load_sysfont: mimic the BIOS SYSFONTSET call. Like the real BIOS it
+  // writes ALL 256 tiles 0..255 (tile index = character code): ASCII, the
+  // half-width katakana at 0xA1..0xDF, hiragana, arrows, gauge pieces. Any
+  // tile the program put in 0..255 before the call is overwritten, as on
+  // console. `ngpc_text_print` (template ngpc_text.c) only prints 0x20..0x7F;
+  // kana are reached with ngpc_gfx_put_tile(plane, x, y, 0xB1, pal).
   function ngpc_load_sysfont() {
     const glyphs = NGPC_Font.get();
     for (const [ch, bytes] of glyphs) {
