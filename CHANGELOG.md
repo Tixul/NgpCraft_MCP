@@ -3,6 +3,21 @@
 
 ## Unreleased
 
+- **Corpus: a 3D rail shooter (2026-12-23).** `Realtime-Rendering` §6 (inside view of a corridor or canyon: two edges per line, one per
+  plane, the middle colour by a second per-line DMA), §7 (solid 3D actors drawn into sprites, precomputed far and in real time near, one
+  forced redraw per buffer), §8 (a turning model on a title screen: 96 precomputed frames with a depth buffer, three tile sets chosen by
+  scroll), §9 (holding 30 fps: the fixes that took the lost frames to 0); old §6 becomes §10 Choosing. `Z80-Coprocessor` §10 (the
+  scroll table of a 3D corridor written by the sound CPU, 104 -> ~50 lines). Overview: status rows, resource map, genre, credit.
+  Status: emulator only.
+- **Corpus: a seaplane view where the relief reads (2026-12-22).** `Voxel-Terrain` §8.2: camera slope 0.34 and relief x1.4 (four offline
+  renders compared), high clouds in parallax on the second plane, damped turns (inertia on the path, not on the camera's lead), a camera
+  that follows the plane and not the relief, and the 8-bit trap of a signed byte table times a constant.
+- **Corpus: voxel terrain, the prerendered diorama (2026-12-22).** `Voxel-Terrain` §7.2 (a lower horizon to walk in), §8.1 (prerendered 3/4
+  world with a height map, pixel occlusion through an `OCC` table and a dark silhouette, cloud and dithered shadow on the second plane,
+  chimney smoke, water cycled by palette), §8.2 (a seaplane: sprites from a 3D mock-up with the world's projection, real altitude, HUD in
+  fixed sprites), §8.3 (menus and result screens without a lost frame), four new traps. Overview: status row, resource map, genre, two
+  failed ideas, credits.
+
 - **Corpus: advanced techniques, nine new pages (2026-12-21).** `wiki/07_Advanced-Techniques/`: per-line DMA, more colours,
   real-time rendering (rotation, mode 7, polygons), voxel terrain, Z80 coprocessor, sampled audio mixer, more than 64 sprites, CPU
   and memory techniques, plus an overview with the proof status of each (console / emulator only), costs, resource map and failed

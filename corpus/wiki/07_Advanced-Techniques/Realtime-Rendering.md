@@ -190,7 +190,99 @@ Limits: 128 pixels wide at most; convex; three faces per line (a pyramid seen fr
 the window are taken, so everything else must be sprites. Mind the latching difference: scroll entries and window entries are
 offset by one line ([Per-Line DMA §3](Per-Line-DMA.md)).
 
-## 6. Choosing
+## 6. An Inside View: Corridor and Canyon
+
+*Status: emulator only (two test games, byte-exact against a Python model).*
+
+Turn the raster polygon around: put the camera **inside** a box-shaped corridor. Every line then has only **two
+edges** (left wall | middle | right wall), one per plane:
+
+```
+plane 2, row v:  left wall colour | middle colour (palette 0, colour 2)     edge at 64, 128 or 192 px
+plane 1, row v:  (transparent)    | right wall colour
+channel 0 -> 0x8032 : scroll of both planes (places the two edges, picks the row)
+channel 1 -> 0x8304 : one word per line = the MIDDLE colour of that line
+```
+
+- The **window stays fully open**, so **sprites are free everywhere**. With a solid object drawn by the window
+  (§5), no sprite is visible outside its silhouette: the window clips sprites too.
+- Channel 1, freed from the window, writes the middle colour on every line: ceiling beams and floor sleepers
+  that scroll towards the player, distance fog, or, with the far colour set to a pale haze instead of black,
+  an open **sky gradient** above a striped sand floor (a canyon). The colours come from a precomputed ROM block
+  indexed by distance band, stripe phase and line, copied with `ldirw`.
+- The four corridor edges all pass through the vanishing point; each frame is cut into three zones (ceiling,
+  far wall band, floor), each zone into sub-intervals where every edge is either clamped (0 or 160) or live.
+  Cut **exactly** at the first line where an edge leaves the table range: a cut rounded towards zero left one
+  live line outside the table (22 positions in 173 250).
+- Curves: slide the vanishing point. Moving the camera half as much as the player ship gives a good parallax.
+
+Cost on the main CPU: about 104 lines per frame for the tables in C + assembly kernel, ~50 once the Z80 writes
+the scroll table ([Z80 Coprocessor §10](Z80-Coprocessor.md)).
+
+## 7. 3D Actors Drawn Into Sprites
+
+*Status: emulator only (8 000 actor images byte-exact against the Python twin).*
+
+Rocks, gems, enemy fighters and mines are **polygon models** drawn every frame into a square of sprite tiles:
+
+1. rotate the vertices (two angles, 8-bit sine table, 16-bit products), orthographic projection: a model fits
+   in ±60, the canvas scale is `rad * 4` in 8.8;
+2. for each face whose rotated normal points to the camera (`nz < 0`), a light level 1..3 from the rotated
+   normal, then a filled triangle in assembly;
+3. the canvas is a column layout: tile = row + 4 × column, so a 32-pixel column is 64 contiguous bytes and a
+   triangle row is one or two 16-bit writes with left/right masks (tables in RAM). Slopes and end values are
+   patched into the kernel instructions; there is no clipping, models are built to fit.
+
+**Far and near.** Small sizes (8 and 16 px) are **precomputed** by the same code in Python (16 headings × 8
+tilts per model, ~230 KB of ROM) and copied. Large sizes (24 and 32 px) are drawn in real time.
+
+**One recalculation per buffer.** A large actor without a valid image is drawn at once; otherwise only the
+**oldest** image is redrawn, the others copy their previous image (VRAM to VRAM) and only move. Rotation then
+runs at 30, 15 or 10 fps with 1, 2 or 3 large actors, movement stays at 30. Skip the redraw when model, angles
+and size are those of the kept image (an enemy flying straight). A second redraw may be done only if enough
+lines remain before the buffer's deadline (next even VBlank, plus one buffer if another one is already waiting).
+
+**Non-convex models.** A model is a list of **convex parts**; parts are drawn from the farthest to the nearest
+(rotated part centre, stable insertion sort), faces culled inside each part. A flat wing is two back-to-back
+triangles. A part flagged *dark* (metal) always takes the darkest shade.
+
+Measured cost of one real-time actor at 24 px: rock ~140 lines, fighter (5 parts) ~150, mine with four long
+spikes 222 (long thin triangles cover many rows: keep such models precomputed).
+
+## 8. A Turning Showcase Model on a Title Screen
+
+*Status: emulator only.*
+
+A 96 × 72 ship turning on itself costs **no 3D at run time**:
+
+- 96 images of a full turn are rendered offline from the game model, with a **per-pixel depth buffer** (sorting
+  faces by mean depth puts the engine ring in front of the hull when seen nose-on), a grazing light for two clear
+  tones and a one-pixel outline: 108 tiles × 96 images = 162 KB of ROM;
+- three tile sets, one per queued buffer, and three regions in the map of plane 1 placed so that two regions are
+  never visible together (rows 0 / 16 / 0, columns 0 / 0 / 16 for a 12 × 9 tile picture);
+- each frame copies one image (864 words) into the set of the buffer being built; VBlank shows a region by
+  **changing the scroll of plane 1 only**. Plane 2 holds a sky in 17 palette bands. No DMA, no raster.
+
+## 9. Keeping a 3D Shooter at 30 fps
+
+*Status: emulator only (0 missed frame in 3 × 3 000 frames of random play and the full test).*
+
+Budget: one buffer every two frames = 398 lines. First attempt: 43 missed frames in 700. What fixed it:
+
+| Change | Effect |
+|---|---|
+| Z80 writes the per-line scroll table | corridor 104 → ~50 lines |
+| **One game step per frame** (speeds given per 30 fps frame) instead of two | logic in cartridge C: 118 → 53 lines |
+| At most one *forced* real-time redraw per buffer, others shown precomputed for one more buffer | removes the worst spikes |
+| Redraw only images at least two buffers old, never an unchanged one | average actor cost halved |
+| Real-time actors capped at 24 px (9 sprites instead of 16) | less fill, more sprites left |
+| Spiky models always precomputed | −250 lines when one comes close |
+| 8 objects instead of 10 | the object loop in C was 68 lines spread over the whole function |
+
+Profile per function first (emulator instruction records + breakpoint on the frame function): the guess was
+"the actors", the largest single item was the game logic running twice from the cartridge.
+
+## 10. Choosing
 
 | Wanted | Technique | Cost |
 |---|---|---|
@@ -199,6 +291,8 @@ offset by one line ([Per-Line DMA §3](Per-Line-DMA.md)).
 | Relief | [Voxel terrain](Voxel-Terrain.md) | 75-95 %, 20-30 fps |
 | One spinning, zooming object | Sprite rotation | 13-50 % |
 | Rotating solid, title, ship | Raster polygons | ~70 %, both planes |
+| Flying inside a corridor or canyon, 3D enemies | Inside view + 3D actors in sprites (+ Z80 scroll table) | 30 fps, ~100 % of a 2-frame buffer |
+| A showcase model on a title screen | Precomputed turn, regions switched by scroll | one copy per frame |
 
 ## See Also
 

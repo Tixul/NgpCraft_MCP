@@ -19,6 +19,7 @@ Status labels are defined in the [Overview](Overview.md).
 | 63 bullets: movement, collision, OAM table | 65.7 % | one 252-byte copy | ~64 % | console, inside a mix |
 | Full arcade road (curves, hills, stripes) | n/a | ≤ 2.4 % | 57 % avg, 70 % worst | console, inside a mix |
 | Particles over a rendered landscape | n/a | one table copy | light | console, inside a mix |
+| Scroll table of a 3D corridor | ~104 lines per buffer | ~50 | ~34 % with music | emulator only |
 
 Fair comparison: the C reference runs from the cartridge and is slow. Hand-written assembly copied
 to RAM would be several times faster than that C. The point is that work on the Z80 is **free for
@@ -172,6 +173,40 @@ Making the Z80 write directly in the format the DMA reads removes a copy on both
 | `0x0F00` | variables, stack at the top of the free part |
 
 The main CPU sees the same bytes at `0x7000 +` address.
+
+## 10. Scroll Table of a 3D Corridor
+
+*Status: emulator only.*
+
+For the inside view of [Real-Time Rendering §6](Realtime-Rendering.md), the main CPU keeps the geometry (zones and
+sub-intervals) and the Z80 fills the 4-byte-per-line scroll table (S1X, S1Y, S2X, S2Y) **in its own RAM**, where
+channel 0 reads it (`0x7000 +` address).
+
+| Z80 address | Content |
+|---|---|
+| `0x0000` | program (music player + table filler), 366 bytes |
+| `0x0200`, `0x0300` | edge tables (scroll X by edge index, 8 × row), page-aligned |
+| `0x0400` / `0x0660` / `0x08C0` | three 608-byte tables, one per queued buffer (status-bar lines preset once) |
+| `0x0B20` / `0x0BC4` / `0x0C68` | three 164-byte job blocks: count, then 10 bytes per sub-interval (left/right slope, left/right start minus one slope, first line, line count) |
+| `0x0E00` | music ring |
+| `0x0F07` / `0x0F08` / `0x0F10` | jobs posted (written by the main CPU) / jobs done (written by the Z80) / 4-entry queue of buffer numbers |
+
+Protocol:
+
+1. the main CPU writes the job block byte by byte, then the buffer number into the queue, then increments the
+   *posted* counter **last**;
+2. the Z80 works while *done* ≠ *posted*, then increments *done*;
+3. VBlank reads *done* **first and once**, and shows a buffer only if the Z80 has finished its job; otherwise the
+   frame counts as missed;
+4. before changing the screen layout, wait until *done* = *posted*.
+
+**Post the job as early as possible.** The corridor depends only on the camera, so it is computed right after the
+game step and **before** drawing the actors: the Z80 fills the table while the main CPU draws. Posted after the
+actors, the Z80 sometimes finished too late (14 missed frames in 3 000).
+
+Result: main CPU 104 → ~50 lines per buffer (worst 126 → 75); Z80 busy ~34 % with music; one 136-line table ≈ 205
+Z80 cycles per line. Caution: the emulator charges no wait to the main CPU for accesses to `0x7000-0x7FFF`
+(each access suspends the Z80 on hardware); the ~100 bytes written per buffer may cost a few more lines on a console.
 
 ## See Also
 

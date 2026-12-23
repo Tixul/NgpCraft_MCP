@@ -195,9 +195,9 @@ in two), return + verify the stub status
 - `wiki/07_Advanced-Techniques/Overview.md` — What runs on a real console, what is emulator only, costs, resource map, rules for combining, failed ideas, credits.
 - `wiki/07_Advanced-Techniques/Per-Line-DMA.md` — Two register flows per scanline without CPU: gradients, free-form window mask, priority, latching.
 - `wiki/07_Advanced-Techniques/More-Colours.md` — Second plane as a colour layer, palette bands (also with vertical scrolling), alternating images.
-- `wiki/07_Advanced-Techniques/Realtime-Rendering.md` — Sprite rotation and scaling, a mode 7 floor at 60 fps, filled polygons without drawing a pixel.
-- `wiki/07_Advanced-Techniques/Voxel-Terrain.md` — Flying over a relief: cheap rays, frame-rate control, objects, readability, textured and oblique versions.
-- `wiki/07_Advanced-Techniques/Z80-Coprocessor.md` — Light masks, path finding, bullets and an arcade road computed by the sound CPU, with music.
+- `wiki/07_Advanced-Techniques/Realtime-Rendering.md` — Sprite rotation and scaling, a mode 7 floor at 60 fps, filled polygons without drawing a pixel, an inside view (corridor, canyon), 3D actors drawn into sprites, a turning model on a title screen, a 3D shooter held at 30 fps.
+- `wiki/07_Advanced-Techniques/Voxel-Terrain.md` — Flying over a relief: cheap rays, frame-rate control, objects, readability, textured and oblique versions, a lower horizon to walk in; the prerendered 3/4 diorama (height map, actor hidden to the pixel, cloud and smoke, water by palette), a seaplane over it, screen changes without a lost frame.
+- `wiki/07_Advanced-Techniques/Z80-Coprocessor.md` — Light masks, path finding, bullets, an arcade road and the scroll table of a 3D corridor computed by the sound CPU, with music.
 - `wiki/07_Advanced-Techniques/Sampled-Audio-Mixer.md` — Five stereo sample voices plus PSG music.
 - `wiki/07_Advanced-Techniques/Sprites-Beyond-64.md` — Recycling OAM entries and palettes, moving chain roots, software sprites.
 - `wiki/07_Advanced-Techniques/CPU-and-Memory-Techniques.md` — Hot code in RAM, overlays, collision scheduling, tile compression, compiler and assembly traps.
@@ -218,6 +218,6 @@ QR/ghost/time attack/obstacle placement -> Gameplay-Patterns · accents/glyphs -
 pause screen/transition/black frames -> Game-Loop ·
 translation/romhack/fan translation/IPS/pointer/font hack/VWF -> Translating-Commercial-ROMs ·
 stack overflow/write log/code in RAM/frame budget/Z80 RAM -> Measuring-Performance §4.10-6.5 ·
-mode 7/rotation/scaling/polygon/3D -> Realtime-Rendering · voxel/terrain/flight -> Voxel-Terrain · window mask/gradient/fog/per-line -> Per-Line-DMA ·
-palette bands/more colours/flicker/translucent -> More-Colours · PCM/mixer/samples/voices -> Sampled-Audio-Mixer · path finding/bullets on Z80 -> Z80-Coprocessor ·
+mode 7/rotation/scaling/polygon/3D/corridor/canyon/rail shooter/3D actors/title model -> Realtime-Rendering · voxel/terrain/flight/diorama/isometric/prerendered/occlusion/height map/menu transition -> Voxel-Terrain · window mask/gradient/fog/per-line -> Per-Line-DMA ·
+palette bands/more colours/flicker/translucent -> More-Colours · PCM/mixer/samples/voices -> Sampled-Audio-Mixer · path finding/bullets/corridor scroll table on Z80 -> Z80-Coprocessor ·
 more than 64 sprites/multiplex -> Sprites-Beyond-64 · overlay/tile compression/pose cache/collision wheel -> CPU-and-Memory-Techniques.

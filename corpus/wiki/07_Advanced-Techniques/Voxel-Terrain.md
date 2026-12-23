@@ -4,7 +4,7 @@
 > affordable, how to hold a fixed frame rate, and why the first versions were hard to read.
 
 **Status.** The engine of §1 to §4 is *console*: the version with a boss, Z80 particles and music was confirmed on hardware. The
-readability work (§5), the flying-trials engine (§6), the textured relief (§7) and the oblique view (§8) are *emulator only* so far. Labels are defined in
+readability work (§5), the flying-trials engine (§6), the textured relief and its walking variant (§7), the oblique view and the diorama built on it (§8) are *emulator only* so far. Labels are defined in
 the [Overview](Overview.md).
 
 The principle is that of *Comanche* (NovaLogic, 1992): a height map, one ray per screen column, painted from near to far. Everything
@@ -177,6 +177,18 @@ It was paid for by reading one texel for two lines on one more sample, by unroll
 
 Remaining defects: palette borders in 8-pixel squares, far ground still plain when the picture is heavy, 4-pixel columns, stair-stepped coastlines. A run above 80 lines (wall against the camera) needs an explicit line count, or the kernel never ends.
 
+### 7.2 A Lower Horizon to Walk In
+
+*Emulator only.* The same engine with the camera of a walker: 12 units above the feet, 14 cells behind, a character seen from the back.
+
+- Close to the ground, the horizon at line 40 left too little room for the distance. **Moving the horizon down to line 62** was a single constant; the
+  step tables are regenerated from it and the distant islands gain the space.
+- A **painted panorama** behind only 8 to 10 near samples was tried and abandoned: it looked worse than the real distant islands.
+- The character uses the sprite slots and tiles of the map it replaces (21 sprites at most, 3 layers). It is always drawn in front: there is no occlusion by the relief in this engine.
+- Walking: one step of 2 cells is climbed by itself, a jump clears 5, there is no water. The goals are placed by a breadth-first search on the height map so that every one can be reached on foot.
+
+The picture stays at 20 fps; near rock is still made of large blocks.
+
 ## 8. The Other Answer: Precomputed Oblique View
 
 *Emulator only.* If turning is not needed, project the relief **offline** (oblique view, cliff faces, cast shadows), cut it into tiles, and let the hardware scroll it.
@@ -186,6 +198,74 @@ Remaining defects: palette borders in 8-pixel squares, far ground still plain wh
 - Eight directions of movement, no rotation.
 
 For most projects this is the right first choice.
+
+### 8.1 The Diorama: a Prerendered World to Live In
+
+*Emulator only.* The oblique view pushed to its end, on the model of the GBA port of *Tony Hawk's Pro Skater 2*: a prerendered 3/4 scenery, plus a height map for the game.
+
+**Offline (Python).** The relief is rendered once: sun, cast shadows, outlines, cliff faces with a rim, cracks and a foot, foam on the shores, trees and houses drawn into the picture
+with their depth. The camera looks at the ground at **0.42** (screen line = 0.42 × y − height): 0.64 showed too much of the tops, 0.28 hid too much. The picture is cut into 8×8 tiles,
+3 colours + a backdrop forced common to the 16 palettes; about **12,700 unique tiles** (≈ 200 KB) for a 1024 × 1024-pixel torus. Rock and earth use **four** shades each (the darkest shared):
+two equal shades in a ramp give flat patches, a fourth costs no palette.
+
+**On the console.** The scenery is streamed like §8: 21 × 20 tile slots, one column and/or one row per frame in VBlank, never a row **and** a column in the same frame. The CPU no longer
+draws the world; its time goes to what lives in it.
+
+**What is really 3D** is a 256 × 256 height map (bit 7 = wall): ground under the feet, cliffs that block, jumps, falls, a shadow laid on the ground, and **occlusion to the pixel**:
+
+- an `OCC` table (256 depths × 1056 columns, the torus width plus a margin) gives, for an object standing at depth *g* in screen column *x*, the first screen line hidden by the scenery in front of it;
+- the object's tiles are masked against it in assembly, and the hidden pixels become a **dark silhouette** (a fourth "union" layer drawn in colour 1) so the player never loses the character;
+- the masking routine exits at once when nothing is hidden: then the tiles are copied straight from ROM to video memory. Only hidden frames cost CPU;
+- the same table hides crystals, the plane's shadow and the chimney smoke (one `OCC` read per house, its column precomputed).
+
+**Cost.** Hot code in RAM (5 KB at `0x4400`); median frame 60 to 100 lines of drawing, worst around 130, at 60 fps. Proof on the emulator: the masked tiles recomputed in Python equal video memory on every
+compared frame (about 4,000 per run, several seeds, including ~1,800 frames where the actor is partly hidden).
+
+**Making the masking cheap** (worst frame 163 → 130 lines, a hidden plane 60 → 44):
+
+- store the accumulated masks **complemented**: a pixel row becomes `src AND ~e`, and with 32-bit registers one `and` covers two rows
+  (`ld xwa,(xix+)` / `and xwa,(xhl+)` / `ld (xde+),xwa`); the silhouette layer recovers `e` with one `xor 0xffffffff`;
+- take each column's 2-bit mask from a table and walk the mask pointer from tile to tile instead of recomputing it;
+- a **dithered shadow does not need pixel occlusion**: one table read in the middle of each of its tiles, shown when the upper half is
+  visible. Laid on the relief it touches, it always took the full masking path: 15 lines for 2 tiles, now 3.
+
+**Life on the other planes**, almost free:
+
+- the second plane, in front of the scenery, carries a **cloud** lit in three tones and its **dithered shadow** on the ground (one pixel in two in the darkest shade). Its scroll follows the ground,
+  so the shadow stays put while the cloud drifts with the wind; it comes back three times in four when it leaves the screen. 29 tiles;
+- **chimney smoke**: three puffs per house from age tables (position, tile, height per age), three houses at most on screen, four tiles;
+- **water that breathes without a single tile**: the generator finds the palette slots holding the foam and ripple colour; VBlank cycles that colour every 16 frames (3 writes).
+
+Video memory ends full (512 of 512 tiles): 420 for the streamed scenery, the rest shared by the actor, the HUD, the cloud and the smoke.
+
+### 8.2 A Plane over the Diorama
+
+*Emulator only.* The walker replaced by a seaplane, on a world rendered by the same program with a more tilted camera (0.34 instead of 0.42) and a relief 1.4 times higher.
+
+- **Sprite from a 3D mock-up.** A concept image is redrawn by a small model of ellipsoids and boxes, lit by its normals and projected **with the world's own projection** (line = 0.34 × y − z):
+  16 headings × 3 bank angles × 2 propeller frames = 96 frames of 24 × 24 (3 × 3 tiles, 3 layers + masks, 640 bytes each). Going from 24 × 32 to 24 × 24 cut the masking cost by a quarter.
+- **Altitude is real.** The shadow is laid on the relief under the plane (it climbs the terraces); flying low, the plane passes **behind** cliffs; touching the relief is a crash; on water a seaplane floats and lands.
+- **Heading** 0..255 with 64-direction speed tables; the depth component is scaled by the same 0.34. The D-pad gives the direction to turn to.
+- **A relief that reads.** At 0.42 and the original height, the terraces read as flat stripes. Of four offline renders of one area (as is, higher ground lighter, a lower sun, relief × 1.4), the lower sun barely helped (its shadows drown in four tones); × 1.4 changed everything, and lightening the higher ground helps read the levels. The height is raised **after** the materials are chosen, so meadows, rocks and snow stay put. Peaks reach ~207 px, so the height map uses all 8 bits. Tilting the camera to 0.34 makes the massifs stand up; 0.28 crushed the ground too much. Changing the depth of the world also changes the map, because the periodic noise is drawn on a grid that depends on it.
+- **Damped turns.** The turn speed ramps up and slows down near the heading, and the path follows the heading with inertia (1/8 of the gap per frame): the plane turns, then the land scrolls the new way. A lag on the camera's lead alone was tried first: the camera overshot and came back.
+- **Camera** at half the plane's height, at most 50 pixels under it, whatever the relief below (centring between the plane and the ground made it slide ~50 pixels at every cliff), with about 30 pixels of lead in the direction of flight: without it the next goal appeared one second too late. The ceiling, 120 pixels over the ground, keeps the shadow on the screen.
+- **High clouds on the second plane.** SCR1 was nearly empty. Four clouds scroll at 1.25 × the ground; the world's sprites go between the two planes (they pass under the clouds), the HUD in front. The clouds sit where SCR1 is not seen at scroll 0,0, so menus never show them and they are written once (writing them at take-off cost a frame). One scroll per plane: these clouds cannot have a shadow on the ground; OPTION brings back the low cloud and its shadow for comparison.
+- **Compiler trap:** a signed byte table times a constant (`DXT[i] * 20`) is computed on 8 bits; 24 × 20 overflows. Cast to 16 bits first.
+- **Heavy frames**: if drawing took more than 118 lines, the camera waits before crossing a tile boundary (up to 3 frames), so a tile row and a fully masked plane never land in the same frame.
+- **HUD on fixed sprites**: an altimeter of six sprites that never change plus three moving marks (plane, ground under it, target height); rings as one 8 × 16 tile mirrored, with their own shadow; a counter and a clock in sprites, rewritten only when they change.
+
+### 8.3 Changing Screens without a Lost Frame
+
+Menus and result screens first cost 2 to 4 lost frames each (26 over a full demonstration), and a black frame at every take-off. All of it went away with five rules:
+
+1. **Do not reload what you can glide to.** Outside the flight, the camera slides back towards the starting point (at most 7 pixels per frame, never a row and a column in the same frame); the
+   menu sways around it. Starting a flight reloads the whole world only if the camera is still more than 48 pixels away; otherwise the flight camera finishes the trip.
+2. **Write a text screen over several frames.** One line per frame (8 steps); it reads as a small reveal effect.
+3. **Change a plane's content in the VBlank that changes its scroll.** The cloud block written at once, while the scroll was still that of the previous screen, showed in the wrong place for one frame.
+4. **Cut cleanly.** Sprites follow one frame late (they are sent in VBlank) while plane writes show at once: clear the old screen's sprites at the moment its text is cleared.
+5. **Keep VBlank work cheap.** Clearing 160 map cells and rewriting the 80-cell cloud from code in ROM inside VBlank took about 90 lines; doing the clearing in the main loop and only the cloud in VBlank fits.
+
+Also: do any one-time lookup (here, finding 21 letters in the font) before the screen is switched on.
 
 ## 9. Budget Summary
 
@@ -198,12 +278,18 @@ For most projects this is the right first choice.
 | Z80 | music, particles |
 | CPU | 75 % (30 fps engine) to 95 % (20 fps engines) |
 
+The precomputed diorama of §8.1 needs something else entirely: all 512 tiles (420 streamed), 5 KB of hot code in RAM, a 2 MB ROM, no timer and no DMA; the Z80 plays the music.
+
 ## 10. Traps
 
 - Cancelling a ray with a special value must take later operations into account: a "0 = stop" height went through the altitude subtraction and gave 161 wrong pictures. Use `cam - 128`.
 - A copy routine with fixed RAM parameters must not be shared by VBlank and the main program.
 - Hygiene of the bench: run complete demonstrations. The endless loop of §7 never showed in short tests.
 - When sprite slots are shared, restore their **palette** as well as their tile.
+- With the Toshiba compiler an `unsigned char` read from a table and multiplied by a constant is computed on **8 bits** (`row * 64` wrapped): text lines were not cleared. Cast to 16 bits first (see [Build Toolchain](../02_CPU-and-Toolchain/Build-Toolchain.md) §8.1b).
+- Font tiles are opaque (dark background): a clock of 8-pixel glyphs placed 5 pixels apart lets the colon cover the left edge of the next digit, and a 0 reads as a 3. Draw the digits first (in front) or space them by 8.
+- A bench that compares the actor's tiles must skip menus and result screens, where the same tiles hold the font, and the blink after a crash, where the actor is drawn off-screen on purpose.
+- When the number of uploads per frame drops to 0 at a mode change, the first frame of the next mode can lose its uploads: VBlank should copy the larger of the new and previous counts.
 
 ## See Also
 
