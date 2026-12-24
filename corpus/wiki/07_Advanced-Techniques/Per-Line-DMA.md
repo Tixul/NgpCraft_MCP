@@ -35,6 +35,8 @@ it cannot be cascaded, so it cannot count lines; Timer3 paces the Z80 in most so
 To feed more than two registers per line, make each transfer wider (§2) or choose one table
 that covers adjacent registers.
 
+Lab: [timer-probe](https://github.com/Tixul/RnD/tree/main/labs/1-per-line/timer-probe/).
+
 ### 1.1 Rules that apply to every per-line flow
 
 - **Priority**: when two channels are requested together, the lower channel number is served
@@ -159,6 +161,8 @@ moving its start address.
 **Backdrop as a third colour.** The backdrop `0x83E0` is a normal target for a word transfer.
 Where a plane is transparent it gives a full gradient without using a palette slot.
 
+Labs: [one-dma-colours](https://github.com/Tixul/RnD/tree/main/labs/1-per-line/one-dma-colours/), [two-dma-colours](https://github.com/Tixul/RnD/tree/main/labs/1-per-line/two-dma-colours/).
+
 ## 6. The Window as a Free-Form Mask
 
 *Status: console, inside a mix (a dungeon test).*
@@ -186,6 +190,8 @@ closed line:         WSI.H = 0        (the whole line takes the outside colour)
   the status bar must stay in lines that are always open.
 - Second flow: channel 1 writes one word per line to `0x83F0`, so the outside is a gradient
   (dusk, fog) and not a flat colour.
+
+Lab: [window-mask](https://github.com/Tixul/RnD/tree/main/labs/1-per-line/window-mask/).
 
 ### 6.1 Cost, and where it went
 
@@ -249,6 +255,8 @@ of the frame. `TRDC` bit 0 must be clear so that `TREG0` is not double-buffered.
 is nearly as good; with a change on almost every line the dense table wins. The self-clocked
 form uses both per-line triggers and two channels.
 
+Lab: [self-clocked-dma](https://github.com/Tixul/RnD/tree/main/labs/1-per-line/self-clocked-dma/).
+
 ## 9. Things That Do Not Work
 
 - **More than two per-line flows** (§1).
@@ -260,6 +268,61 @@ form uses both per-line triggers and two channels.
 - **Loading whole palette bands by DMA alone, with no CPU**: a band is 32 words to 32
   different addresses, and the channels cannot be re-pointed without the CPU. Use the interrupt
   method in [More Colours §3](More-Colours.md).
+
+## 10. Probing When the Video Chip Reads a Register
+
+*Status: emulator only; a console photo of the same ROM is the test.*
+
+Question: at which moment of a line does the video chip read the back colour (`0x83E0`), a palette
+colour, a scroll register (`0x8034`), the plane priority (`0x8030`) and the window (`0x8004`)? Lab:
+[mid-line-probe](https://github.com/Tixul/RnD/tree/main/labs/1-per-line/mid-line-probe/).
+
+Set-up: five bands of 24 lines, one per register. On every line, as soon as the line counter `0x8009`
+changes, the CPU writes value A, waits D loops, then writes value B. D runs from 0 to K − 1 over 22
+lines, where K = loops per line, measured at start-up (37 with the probe copied to RAM, 26 from the
+cartridge).
+
+How to read the picture:
+
+- a **diagonal** edge between A and B = the register is read pixel by pixel;
+- a **step** = the register is read once per line; the height of the step tells the moment.
+
+On the emulator every register is read once per line: 21 lines show B, the 22nd shows A (read at the
+change of line). The window is read just **after** that change. If a console shows a diagonal instead,
+a timer-paced DMA could write a register at a chosen pixel.
+
+Trap: the library has no 32-bit division (`C9H_divlu` is missing); keep the computations in 16 bits.
+
+## 11. A Rippling Reflection Computed by the Z80
+
+*Status: emulator only.*
+
+A sunset panorama (256 × 80, drawn by program: 152 tiles, 9 palettes) reflected in a rippling lake.
+Plane 2 = the landscape; plane 1 = the **same tiles** with dark blue palettes, scrolled line by line by
+channel 0 from a table the Z80 computes while it plays the music; channel 1 sets the back colour from
+a ROM table. The sailing boat and its reflection are sprites. Lab:
+[water-reflection](https://github.com/Tixul/RnD/tree/main/labs/10-effects/water-reflection/).
+
+Three tricks:
+
+1. **The reflection is stored upside down** in plane 1's map (rows 10..19 reversed, vertical flip
+   bit set): a ripple is just V = −dv, H = pan + dh; there is no mirror line to compute.
+2. **One 16-bit accumulator per axis** whose high byte **is** the table index (angle 5 bits |
+   amplitude 3 bits).
+3. **72 unrolled lines written by `push`**: 105 Z80 cycles per line.
+
+| Version | Z80 busy (worst) |
+|---|---|
+| first: a mirror line and a back colour per line | 77 % (478 cycles per line) |
+| delivered | 21.7 % (~10 % on average) |
+
+The main CPU does nothing measurable: its free time is the same as when the effect is stopped.
+
+Checked over 1 800 images: tables equal to the exact model, ripple phase without jumps, pixels exact
+(constant one-image offset), music identical, no Z80 delay, no DMA word left.
+
+Price: the reflected background no longer ripples (fixed ROM table); only the landscape pixels do.
+The boat's reflection takes the ripple of a single line.
 
 ## See Also
 

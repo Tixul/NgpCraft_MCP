@@ -9,12 +9,13 @@ These pages are self-contained recipes: principle, register setup, costs, limits
 |---|---|
 | [Per-Line DMA](Per-Line-DMA.md) | two flows per scanline, colour gradients, window masks, latching |
 | [More Colours](More-Colours.md) | second plane as colour layer, palette bands, vertical scrolling, alternating images |
-| [Real-Time Rendering](Realtime-Rendering.md) | sprite rotation and scaling, mode 7 at 60 fps, polygons without pixels, inside views, 3D actors in sprites |
-| [Voxel Terrain](Voxel-Terrain.md) | flying over a relief, frame-rate control, readability, a prerendered world to live in |
+| [Real-Time Rendering](Realtime-Rendering.md) | sprite rotation and scaling, mode 7 at 60 fps, polygons without pixels, inside views, 3D actors in sprites, vector lines, ray casting, textured polygons, a sector engine |
+| [Voxel Terrain](Voxel-Terrain.md) | flying over a relief, frame-rate control, readability, a prerendered world to live in, larger and turning worlds |
 | [Z80 Coprocessor](Z80-Coprocessor.md) | masks, path finding, bullets, roads, computed by the sound CPU |
 | [Sampled Audio Mixer](Sampled-Audio-Mixer.md) | five stereo voices plus PSG music |
 | [Sprites Beyond 64](Sprites-Beyond-64.md) | recycling, moving roots, software sprites |
 | [CPU and Memory Techniques](CPU-and-Memory-Techniques.md) | code in RAM, overlays, scheduling, compression, traps |
+| [Visual Effects](Visual-Effects.md) | effects with no hardware mode: tile video, palette lighting, transparency, proportional font, shadows, destructible terrain |
 
 ---
 
@@ -59,10 +60,33 @@ the code-in-RAM figures.
 | Inside view (corridor, canyon), middle colour per line | emulator only | 50-104 lines per 30 fps buffer | [§6](Realtime-Rendering.md) |
 | 3D actors drawn into sprites, precomputed far, real time near | emulator only | 140-150 lines per redraw | [§7](Realtime-Rendering.md) |
 | Turning model on a title screen | emulator only | one 864-word copy per frame | [§8](Realtime-Rendering.md) |
+| Vector lines into tiles taken on demand | console | 157 lines for 2 objects (60 fps) | [§10](Realtime-Rendering.md) |
+| Ray-cast maze, objects, sliding doors | emulator only | 330-410 lines, 30 fps (20 near objects) | [§11-13](Realtime-Rendering.md) |
+| Textured polygons (spans, edges without division) | emulator only | ~354 lines, 20-30 fps | [§14](Realtime-Rendering.md) |
+| Sector engine with portals, visplanes, doors, lifts; a game on it | emulator only | 550-1 070 lines, 15-20 fps | [§15](Realtime-Rendering.md) |
 | Z80 scroll table of a corridor | emulator only | main CPU 104 → ~50 lines | [§10](Z80-Coprocessor.md) |
+| Infinite world computed by the Z80 | emulator only (slower version: console) | ~0 (C: 43-100 %) | [§11](Z80-Coprocessor.md#11-an-infinite-world) |
 | Voxel terrain, combat engine | console, with a reservation: scenery hard to read | ~75 % at 30 fps | [§1-4](Voxel-Terrain.md) |
-| Voxel terrain: readable, textured, oblique versions | emulator only | up to 95 % | [§5-8](Voxel-Terrain.md) |
-| Precomputed diorama: pixel occlusion, seaplane, screen changes | emulator only | 30-65 % at 60 fps | [§8.1-8.3](Voxel-Terrain.md) |
+| Voxel terrain: readable and textured versions | emulator only | up to 95 % | [§5-7](Voxel-Terrain.md) |
+| Voxel terrain: precomputed oblique view | console | see page | [§8](Voxel-Terrain.md) |
+| Precomputed diorama: walker with pixel occlusion | emulator only | 30-65 % at 60 fps | [§8.1](Voxel-Terrain.md) |
+| Precomputed diorama: seaplane, screen changes without a lost frame | console | 30-65 % at 60 fps | [§8.2-8.3](Voxel-Terrain.md) |
+| Precomputed diorama 8 × larger, compressed occlusion | emulator only | drawing median 66 lines | [§8.4](Voxel-Terrain.md) |
+| Precomputed diorama turning by quarters | emulator only | ~5 black frames per turn | [§8.5](Voxel-Terrain.md) |
+| Probe of when the video chip reads a register | emulator only (made for a console photo) | diagnostic | [Per-Line DMA §10](Per-Line-DMA.md#10-probing-when-the-video-chip-reads-a-register) |
+| Rippling reflection, table computed by the Z80 | emulator only | ~0 (Z80 ~22 % at worst) | [Per-Line DMA §11](Per-Line-DMA.md#11-a-rippling-reflection-computed-by-the-z80) |
+| Falling sand simulated by the Z80 | emulator only | copies of the changed chunks (C: all of it, 1.6 × slower) | [Z80 §12](Z80-Coprocessor.md#12-falling-sand-simulated-by-the-z80) |
+| Demo effects (plasma, tunnel, bars) by the Z80 | emulator only | ~0 (Z80 48-68 %) | [Z80 §13](Z80-Coprocessor.md#13-demo-effects-computed-by-the-z80) |
+| Wavetable synth on the Z80, DAC through INT5 | emulator only | ~0 | [Z80 §14](Z80-Coprocessor.md#14-the-z80-gets-a-dac-a-wavetable-synth) |
+| Sound effects over the Z80 music | emulator only | ~0 (Z80 26 % at worst) | [Mixer §9](Sampled-Audio-Mixer.md#9-sound-effects-over-the-z80-music) |
+| Samples clocked by the Z80, one or two voices | emulator only | ~0 (one re-arm per note) | [Mixer §10-11](Sampled-Audio-Mixer.md#10-a-sampler-clocked-by-the-z80) |
+| Full-screen video from a tile codec, 15 images/s | emulator only | 93 lines on average, 180 at worst | [Visual Effects §1](Visual-Effects.md#1-full-screen-video-from-a-tile-codec) |
+| Dynamic lighting by palette | emulator only | 10-36 lines in VBlank | [Visual Effects §2](Visual-Effects.md#2-dynamic-lighting-by-palette) |
+| True transparency to the pixel | emulator only | most of the frame at 60 fps (tight margin) | [Visual Effects §3](Visual-Effects.md#3-true-transparency-to-the-pixel) |
+| Proportional font with kerning | emulator only | ~5 lines per letter | [Visual Effects §4](Visual-Effects.md#4-a-proportional-font-with-kerning) |
+| Cast shadows and fog of war | emulator only | at most 104 lines, 60 fps | [Visual Effects §5](Visual-Effects.md#5-cast-shadows-and-fog-of-war) |
+| Cloud shadows following the relief, veil | emulator only | median 8 lines | [Visual Effects §6](Visual-Effects.md) |
+| Terrain destroyed to the pixel, scrolling | emulator only | 31 lines, 96 with an explosion | [Visual Effects §7](Visual-Effects.md) |
 | Hot code in RAM | console, measured | × 1.6 to 1.8 faster | [§1](CPU-and-Memory-Techniques.md) |
 | Code overlays by CPU or DMA | console | gain +3 % in the test | [§2](CPU-and-Memory-Techniques.md) |
 | Collision scheduling, tile dictionaries, pose cache | emulator only | varies | [§3-7](CPU-and-Memory-Techniques.md) |
@@ -98,6 +122,23 @@ T = timer, D = micro-DMA channel. Everything is shared among these.
 | Precomputed diorama | | | music | all 512 tiles, 5 KB of hot code, 2 MB ROM |
 | Raster polygons | T0 T1 | D0 D1 | | both planes, window |
 | Inside view + 3D actors | T0 T1 | D0 D1 | scroll table (optional) | both planes, 192 tiles, 3 sprite shadow tables |
+| Vector lines | | | | one plane, 430 tiles, 3 KB of hot code |
+| Infinite world | | | 25-70 %, all its 4 KB | one plane, 33 tiles, 16 palettes |
+| Ray casting, textured polygons | T0 | D0 | music | both planes (480 tiles), 1.5-4.4 KB of hot code |
+| Sector engine (game) | T0 | D0 | music, effects | both planes, most of RAM, 512 KB ROM |
+| Larger or turning diorama | | | music | all 512 tiles, 4 MB ROM |
+| Water reflection | T0 T1 | D0 D1 | table ~22 % + music | both planes (the same tiles twice) |
+| Demo effects | T0 T1 | D0 D1 | 48-68 % | one plane, fixed drawings |
+| Falling sand | | | 67 %, all its 4 KB | one plane |
+| Z80 synth or Z80-clocked samples | (T2 for the drums) | D0 (D1) | all of it: it is the sample clock | DAC, INT5 |
+| Sound effects over the music | | | 26 % at worst | the PSG voices it borrows |
+| Tile video | | | music | both planes, 448 tiles, ~1 MB of ROM per 24 s |
+| Palette lighting | | | music | the 16 palettes of a plane, a 24 KB table, an unrolled loop in RAM |
+| True transparency | | | | plane 1 and its 16 palettes, 2 × 182 tiles |
+| Proportional font | | | | a canvas of 108 tiles, 52 KB of ROM |
+| Cast shadows | | | | the 16 palettes of plane 2, 31 KB of ROM |
+| Cloud shadows | | | | plane 1, a second fast RAM area, 80 KB of ROM per view |
+| Destructible terrain | | | | both planes, 418 fixed tile slots, a 4 KB tile pool |
 
 Timer3 usually clocks the Z80 driver; with the ultralight player it is free. Channel 3 was never needed.
 
@@ -127,6 +168,13 @@ Timer3 usually clocks the Z80 driver; with the ultralight player it is free. Cha
 | Flight over relief | oblique precomputed view first; voxels if turning is essential |
 | Adventure in a 3/4 world | precomputed diorama: a height map for the game, the actor hidden to the pixel by the scenery |
 | 3D rail shooter | inside view (canyon) with the Z80 writing the scroll table, 3D actors in sprites, one game step per frame at 30 fps |
+| First-person maze | ray casting, objects in the wall columns, sliding doors; 30 fps |
+| First-person shooter with rooms at several heights | sector engine (see the game SECTEURS): 15-20 fps |
+| Artillery, digging | destructible terrain with copy-on-write tiles |
+| Dungeon seen from above | cast shadows and fog of war, braziers by palette |
+| Adventure, story with a lot of text | proportional font: twice as much text in a box |
+| Sandbox toy | falling sand on the Z80, the main CPU stays free |
+| Video intro or ending | tile codec, music on the Z80 |
 
 ## 7. Ideas That Failed
 
@@ -147,6 +195,11 @@ Kept here so that nobody pays for them twice.
 | DMA code loading faster than `ldirw` | equal at best |
 | Painted panorama behind a few near voxel samples | looked worse than the real distant relief |
 | AI image-to-image retouch of the prerendered relief | modest gain, not kept |
+| Skipping the write of transparent floor texels | the test costs as much as the write |
+| Writing ceilings and floors to 0 column by column instead of a 32-bit clear | slower, computed |
+| Water reflection with a mirror line computed per line | 77 % of the Z80; storing the reflection flipped in the map makes it free |
+| Copying the glyph loop of the font to internal RAM | one line gained: the number of instructions is what counts |
+| One long `ldir` to clear a buffer | delays the VBlank interrupt by ~38 lines; short copies instead |
 
 ## 8. Credits and Prior Art
 
@@ -157,8 +210,18 @@ Techniques here were written and measured independently unless noted; no third-p
 - **/Mic**, *udmadac* (2012): DAC playback by micro-DMA.
 - **SNK**, *Samurai Shodown! 2*: window size changed from a line interrupt, the hardware evidence that the window is taken per line.
 - **NovaLogic**, *Comanche* (1992): the voxel-space principle.
+- **W. E. Lorensen and H. E. Cline** (SIGGRAPH 1987, marching cubes): the corner-based tile choice of the infinite world is its 2D form, marching squares.
+- **J. E. Bresenham** (IBM Systems Journal, 1965): the line algorithm of the vector lines; the vector arcade machines in general for their look (genre only, no game in particular).
 - **Argonaut Software / Nintendo**, *Star Fox* (1993): the on-rails 3D shooter genre of the canyon test game (genre only, nothing else taken).
 - **Vicarious Visions**, *Tony Hawk's Pro Skater 2* (GBA, 2001): a prerendered isometric level plus a height map for the game, the model of the diorama.
+- **Nintendo**, *Pilotwings* (1990): the idea of scored flying events (voxel-readable, voxel-horizon, voxel-seaplane). No graphics, sound, text or level taken.
+- **id Software**, *Wolfenstein 3D* (1992) and *Doom* (1993, source published 1997): grid ray casting with scaled objects and sliding doors; convex sectors with portals, a window of lines per column, visplanes and spans for the floors, sprites clipped by the walls in front ("drawsegs"). Also described by Fabien Sanglard, *Game Engine Black Book: Doom*. Ideas only: no level, graphics or code taken.
+- **Ken Silverman**, the Build engine (1995): sectors joined by portals.
+- **Lode Vandevenne**, "Raycasting" tutorial (lodev.org): the camera-plane method (no trigonometry, no fish-eye correction) and its sprite part.
+- **Chris Hecker**, articles on perspective texture mapping (1995-96): affine spans and exact 1/z, u/z interpolation.
+- **DMA Design**, *Lemmings* (1991), and **Team17**, *Worms* (1995): the genre of the destructible terrain (genre only).
+- **Falling Sand Game** (2005) and **Dan-Ball**, *Powder Game*: the genre of falling-sand toys behind z80-sand (genre only, no code taken).
+- Classic techniques with no single author, rewritten here: per-line water reflections, the demoscene plasma, tunnel and colour bars, tile-based video codecs, wavetable synthesis, sound effects that borrow a music voice, the roguelike field of view and fog of war, pair kerning of proportional fonts.
 - Read for the voxel work (ideas only, no code): *Mars* (Tim Clarke, 1993) for colour by slope, Sik's voxel mech game on Mega Drive, juanmv94's GBA voxel demo, Tonc (Jasper Vijn) on GBA mode 7, Playdate landscape experiments.
 
 ## See Also

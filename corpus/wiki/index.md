@@ -93,14 +93,15 @@ the machine and the techniques, not any single game or project.
 Results of about fifty experiments that push the hardware, each with its proof status.
 
 - **[Overview](07_Advanced-Techniques/Overview.md)** — What runs on a real console, what is emulator only, costs, resource map, rules for combining, failed ideas, credits.
-- **[Per-Line DMA](07_Advanced-Techniques/Per-Line-DMA.md)** — Two register flows per scanline without CPU: gradients, free-form window mask, priority, latching.
+- **[Per-Line DMA](07_Advanced-Techniques/Per-Line-DMA.md)** — Two register flows per scanline without CPU: gradients, free-form window mask, priority, latching, a mid-line probe, water reflections.
 - **[More Colours](07_Advanced-Techniques/More-Colours.md)** — Second plane as a colour layer, palette bands (also with vertical scrolling), alternating images.
-- **[Real-Time Rendering](07_Advanced-Techniques/Realtime-Rendering.md)** — Sprite rotation and scaling, a mode 7 floor at 60 fps, filled polygons without drawing a pixel.
-- **[Voxel Terrain](07_Advanced-Techniques/Voxel-Terrain.md)** — Flying over a relief: cheap rays, frame-rate control, objects, readability, textured and oblique versions.
-- **[Z80 Coprocessor](07_Advanced-Techniques/Z80-Coprocessor.md)** — Light masks, path finding, bullets and an arcade road computed by the sound CPU, with music.
-- **[Sampled Audio Mixer](07_Advanced-Techniques/Sampled-Audio-Mixer.md)** — Five stereo sample voices plus PSG music.
+- **[Real-Time Rendering](07_Advanced-Techniques/Realtime-Rendering.md)** — Sprite rotation and scaling, a mode 7 floor at 60 fps, filled polygons without drawing a pixel, vector lines, a ray-cast maze, textured polygons, a sector engine.
+- **[Voxel Terrain](07_Advanced-Techniques/Voxel-Terrain.md)** — Flying over a relief: cheap rays, frame-rate control, objects, readability, textured and oblique versions, prerendered dioramas.
+- **[Z80 Coprocessor](07_Advanced-Techniques/Z80-Coprocessor.md)** — Light masks, path finding, bullets, an arcade road, an infinite world, falling sand, demo effects and a synthesizer computed by the sound CPU, with music.
+- **[Sampled Audio Mixer](07_Advanced-Techniques/Sampled-Audio-Mixer.md)** — Five stereo sample voices plus PSG music; sound effects, samples and two voices clocked by the Z80.
 - **[Sprites Beyond 64](07_Advanced-Techniques/Sprites-Beyond-64.md)** — Recycling OAM entries and palettes, moving chain roots, software sprites.
 - **[CPU and Memory Techniques](07_Advanced-Techniques/CPU-and-Memory-Techniques.md)** — Hot code in RAM, overlays, collision scheduling, tile compression, compiler and assembly traps.
+- **[Visual Effects](07_Advanced-Techniques/Visual-Effects.md)** — Tile video, palette lighting, true transparency, a proportional font, cast and cloud shadows, terrain destroyed to the pixel.
 
 ---
 

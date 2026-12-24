@@ -20,6 +20,8 @@ Z80:       PSG music, untouched
 
 One word is one stereo sample: low byte to `0xA2`, high byte to `0xA3`; silence is `0x8080`.
 
+Lab: [pcm-mixer](https://github.com/Tixul/RnD/tree/main/labs/6-audio/pcm-mixer/).
+
 ## 2. Timer and Channel
 
 ```c
@@ -134,6 +136,8 @@ three blocks ahead. A sound gap is heard, a rival redrawn one frame late is hard
 > 13.8 %. The counter had changed speed because the loop itself tested more things. Time the function with
 > the line counter `0x8009` instead.
 
+Lab: [full-mix-racer](https://github.com/Tixul/RnD/tree/main/labs/6-audio/full-mix-racer/).
+
 ## 7. What Is Still Open
 
 - Which of `0xA2` / `0xA3` is the **left** ear: documentation says `0xA3`, not confirmed by ear.
@@ -149,6 +153,77 @@ three blocks ahead. A sound gap is heard, a rival redrawn one frame late is hard
 - Write `0x74` and `0x7A` as constants.
 - Never let two features share a DMA channel: this was the only real conflict when everything was
   combined.
+
+## 9. Sound Effects Over the Z80 Music
+
+*Status: emulator only.*
+
+The ultralight player sends every music byte through one routine that keeps **shadow registers** per
+port (the last latch byte of each register, the data byte that followed it, the register latched
+last). When a voice (register >> 1) is held by a sound effect, the music byte does not reach the PSG.
+When the effect ends, the voice gets its latch, its note data (none for noise) and its volume again,
+on both ports. Lab: [z80-sound-effects](https://github.com/Tixul/RnD/tree/main/labs/6-audio/z80-sound-effects/).
+
+- 2 slots (voice 3 and noise); requests are posted by the main CPU (id + 1) **before** the tick.
+- An effect is a stream of PSG writes in the music's format, preceded by its length in frames:
+  1 058 bytes for 7 effects. Stereo = different volumes per port.
+- Z80 busy 26 % at worst, no delay.
+
+Checked: a Python model of the driver plus the log of the main CPU's requests gives 8 840 PSG writes
+identical (61 effects, 7 at once, replacements); without effects the output equals the plain player
+(3 597 images).
+
+Trap of the bench: the writes of a heavy frame (24 bytes) overflow past the end of one emulated
+frame. Compare the whole stream and its timing (nothing early, nothing a frame late), not frame by
+frame.
+
+## 10. A Sampler Clocked by the Z80
+
+*Status: emulator only; to confirm on a console: INT5 triggering a micro-DMA.*
+
+Micro-DMA channel 0 (mode 9: word, source +1, to `0xA2` = both converters) uses start vector `0x0C`
+= INT5: each Z80 write to `0xC000` sends one sample, so the **Z80 is the sample clock** and the pitch
+of a note is the length of its loop. Lab: [z80-dac-samples](https://github.com/Tixul/RnD/tree/main/labs/6-audio/z80-dac-samples/).
+
+- `INTE45` (`0x71`) = `0x0C`: INT4 (VBlank) keeps its level, INT5 gets level 0, or the main CPU would
+  take the interrupt too.
+- The counted Z80 loop: `ld (0xC000),a`, tick test, `djnz` (b), `jp (hl)` into a slide of `nop`:
+  period = 95 + 13 (b − 1) + 4 n Z80 cycles (steps of 4), 216..511 = 14.2..6.0 kHz.
+- The Z80 reads the score (one step per 8 frames: id + b + n, then PSG bass and melody bytes) and
+  posts a note sequence number; in VBlank the main CPU re-arms the micro-DMA on the new sample when
+  that number changes. Fallback: vector `0x12` = Timer2 at 8 kHz.
+
+Checked over 95 notes (132 823 DAC writes): every note is its sample, in order from the first byte;
+speed within 0.93 % (the 4-cycle step), Timer2 within 0.26 %; the previous note overruns by 4
+samples at most.
+
+Trap of the bench: an emulated frame stops a little **after** line 152, so the last events of a run
+belong to the next image. Unfold the line number ((line − 152) mod 199, + 199 if it goes back) or the
+time stamps go backwards and correct notes look wrong.
+
+## 11. Two Sampled Voices, One per Converter
+
+*Status: emulator only; the console decides which converter is left.*
+
+Channel 0: vector `0x0C` (INT5, the Z80) → `0xA3`, the **melody** (pluck, voice) at variable pitch.
+Channel 1: vector `0x12` (Timer2 at 8 kHz) → `0xA2`, the **drums**. Mode 8 = byte, source +1. The
+score has [melody id + 1, b, n] or [0], [drum id + 1] or [0], then PSG bytes. Lab:
+[two-voice-samples](https://github.com/Tixul/RnD/tree/main/labs/6-audio/two-voice-samples/).
+
+- **Arm one voice without disturbing the other**: each arming clears **only its own** pending
+  request (INT5: `0x71` = `0x0C`; Timer2: bit 3 of `0x74`). Clearing both lost drum hits.
+- **Tuning**: with 4-cycle steps the worst error at 8 000 Hz is 18 cents; instruments recorded at
+  8 325 Hz (found by a sweep from 6 to 10 kHz) bring it down to 7 cents.
+
+Checked: melody 68 notes and drums 89, each note the one in the score, none missed, bytes exact
+(241 939 + 107 833); speed within 0.65 % / 0.26 %; a muted voice makes no write.
+
+Traps of the bench: in the emulator's log the address field of a DMA write is the **source** address
+(in ROM, like the code): sort by time, not by address. The mode changes a few VBlanks after the key
+press: read the mode variable.
+
+Left or right: the emulator outputs `0xA3` on the right, the official documentation says left (§7).
+This ROM settles it on a console.
 
 ## See Also
 

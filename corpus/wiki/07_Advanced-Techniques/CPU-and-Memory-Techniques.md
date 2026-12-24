@@ -34,6 +34,8 @@ this took logic from 33.1 to 27.1 lines per frame; for a sprite and particle rou
 
 > Any pointer to a routine installed in RAM is valid only **after** the copy. Install interrupt vectors after it.
 
+Lab: [code-in-ram](https://github.com/Tixul/RnD/tree/main/labs/8-cpu-memory/code-in-ram/).
+
 ## 2. Swapping Code in and out (Overlays)
 
 *Status: console: correct execution, error counter at zero.*
@@ -59,6 +61,8 @@ never evict a routine that is still on the call stack.
 
 The same reasoning applies to data: processing an array in place, when each element is read before it is overwritten, saves the
 output buffer.
+
+Lab: [code-overlays](https://github.com/Tixul/RnD/tree/main/labs/8-cpu-memory/code-overlays/).
 
 ## 3. One Test Instead of Two
 
@@ -92,6 +96,8 @@ Implementation: a wheel of 64 lists; each frame empties one list, tests its memb
 - A teleport, a dash faster than *S*, a size change or a recycled slot invalidates the deadlines.
 - With 8 enemies a plain loop is better. Use the idea for distant wake-ups, AI ranges, large maps.
 
+Lab: [collision-scheduler](https://github.com/Tixul/RnD/tree/main/labs/8-cpu-memory/collision-scheduler/).
+
 ## 5. Compressing Tiles
 
 *Status: emulator only; 34 real banks, 63 408 bytes.*
@@ -110,6 +116,8 @@ format almost nine times faster than the first bit-stream version.
 Before inventing a format, remove duplicates. In the same 3 963 tiles: 2 799 distinct, 2 721 with flips, 2 692 with colour permutation. Duplicates were *between* poses,
 hardly ever inside one, so the saving is ROM, not video memory.
 
+Labs: [tile-audit](https://github.com/Tixul/RnD/tree/main/labs/8-cpu-memory/tile-audit/), [tile-dictionary](https://github.com/Tixul/RnD/tree/main/labs/8-cpu-memory/tile-dictionary/).
+
 ## 6. Caching Decoded Poses
 
 *Status: emulator only, replaying recorded game sessions.*
@@ -124,6 +132,8 @@ hardly ever inside one, so the saving is ROM, not video memory.
 The least-recently-used cache had 65 to 79 % hits and still lost: its bookkeeping cost more than decoding. Prefer the simplest structure and move the
 intelligence into the build: replay sessions and assign identifiers so that poses used together fall in different slots. Validate on sessions
 that were not used for the choice; one configuration got slightly worse.
+
+Lab: [pose-cache](https://github.com/Tixul/RnD/tree/main/labs/8-cpu-memory/pose-cache/).
 
 ## 7. Uploading Only What Changes
 

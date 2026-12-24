@@ -3,6 +3,19 @@
 
 ## Unreleased
 
+- **Corpus: checking pass on the Advanced Techniques pages (2026-12-24).** Every section now links its lab or test game in the RnD
+  repository (48 lab links added to the sections written on 21/12, GALERIE / SILLAGE on `Realtime-Rendering` §6-10, the scaled
+  opponents on §3). `Z80-Coprocessor` §1: the jobs of 24/12 added to the table (sand, demo effects, reflection, sound effects,
+  samples, synth). Overview credits: Pilotwings (idea of scored flying events). All links and anchors checked.
+- **Corpus: the labs of 2026-12-24 (two R&D sessions).** New page `Visual-Effects` (tile video codec, palette lighting, true
+  transparency to the pixel, proportional font with kerning, cast shadows and fog of war, cloud shadows that follow a relief and a
+  veil, terrain destroyed to the pixel with copy-on-write tiles). `Realtime-Rendering` §10 vector lines, §11-13 a ray-cast maze with
+  objects and sliding doors, §14 textured polygons, §15 a sector engine with portals, visplanes, doors, lifts and lights, and the game
+  built on it (SECTEURS); old §11 becomes §16 Choosing. `Voxel-Terrain` §8.4 a world eight times larger (occlusion compressed
+  2.06 MB -> 789 KB), §8.5 a diorama that turns by quarters. `Z80-Coprocessor` §11-14 (infinite world, falling sand, demo effects,
+  wavetable synth through the DAC). `Per-Line-DMA` §10-11 (mid-line probe, water reflection). `Sampled-Audio-Mixer` §9-11 (sound
+  effects over the music, samples clocked by the Z80, two voices). Overview: status, resources, genres, failed ideas, credits.
+  Compiler traps: `(s32)x * u16 / u16` divides UNSIGNED; `cond ? u8 : -1` = 255. Status: emulator only unless stated.
 - **Corpus: a 3D rail shooter (2026-12-23).** `Realtime-Rendering` §6 (inside view of a corridor or canyon: two edges per line, one per
   plane, the middle colour by a second per-line DMA), §7 (solid 3D actors drawn into sprites, precomputed far and in real time near, one
   forced redraw per buffer), §8 (a turning model on a title screen: 96 precomputed frames with a depth buffer, three tile sets chosen by

@@ -4,7 +4,7 @@
 > affordable, how to hold a fixed frame rate, and why the first versions were hard to read.
 
 **Status.** The engine of §1 to §4 is *console*: the version with a boss, Z80 particles and music was confirmed on hardware. The
-readability work (§5), the flying-trials engine (§6), the textured relief and its walking variant (§7), the oblique view and the diorama built on it (§8) are *emulator only* so far. Labels are defined in
+readability work (§5), the flying-trials engine (§6), the textured relief and its walking variant (§7) and the walking diorama (§8.1), the larger and turning worlds (§8.4-8.5) are *emulator only* so far; the oblique view (§8) and the seaplane over the diorama (§8.2-8.3) work on a console. Labels are defined in
 the [Overview](Overview.md).
 
 The principle is that of *Comanche* (NovaLogic, 1992): a height map, one ray per screen column, painted from near to far. Everything
@@ -20,6 +20,8 @@ below is about doing it on this machine.
 - A ray takes about 30 samples with a **growing step** (2 cells near, then 4, then 8).
 - A sample is visible only if it projects above everything already drawn in its column. Then the gap is filled with its shade.
 - Rate: a fixed 30 fps, i.e. two frames (398 lines) per picture. Average cost 260 to 310 lines, 383 at worst.
+
+Lab: [voxel-flight](https://github.com/Tixul/RnD/tree/main/labs/4-voxel/voxel-flight/).
 
 ## 2. Making a Ray Cheap
 
@@ -75,6 +77,8 @@ lines.
 5. **Constant distance beats maximum distance.** Players notice mountains appearing and disappearing more than they value a few extra cells.
 6. Hot C (sprites, particles) in RAM: 28 → 7 lines per frame.
 
+Lab: [voxel-mix](https://github.com/Tixul/RnD/tree/main/labs/4-voxel/voxel-mix/).
+
 ## 4. Objects in the Relief
 
 **Clipping an enemy by the mountains.** While drawing, point the stack at a buffer: each column pushes the height reached at five
@@ -86,6 +90,8 @@ image (13 sizes in ROM) is then cut column by column in RAM and uploaded at the 
 - Explosion sparks are moved by the Z80, which also hides them: the main CPU sends the terrain height of the 40 columns once per explosion.
 - Status bar on the same plane as distant clouds: the **DMA-end interrupt** of the backdrop flow resets the scroll at the right line. No extra
   timer.
+
+Lab: [voxel-combat](https://github.com/Tixul/RnD/tree/main/labs/4-voxel/voxel-combat/).
 
 ## 5. Making It Readable
 
@@ -104,6 +110,8 @@ columns.
 
 **One material per world.** The hardware recolours *screen lines*, not materials: snow close to the camera turned green because it used the colours of the bottom
 lines. With a single material (canyon, moon, volcano, city) all three colours serve light and the per-line gradient reads as haze.
+
+Lab: [voxel-worlds](https://github.com/Tixul/RnD/tree/main/labs/4-voxel/voxel-worlds/).
 
 ## 6. A Material Engine for Calm Flight
 
@@ -136,6 +144,8 @@ better:
 
 Tried and rejected: strata following altitude, chequered fields (one cell in two is sampled, which gives random blocks), ink lines above shapes, fringes at borders (a comb at mid-distance).
 
+Lab: [voxel-readable](https://github.com/Tixul/RnD/tree/main/labs/4-voxel/voxel-readable/).
+
 ## 7. Textured Relief
 
 *Emulator only, very recent.* The ray now gives the **shape** alone. Between two visible hits, every **screen line** reads its own texel at the position interpolated along the ray. One texture byte is a ready-made
@@ -160,6 +170,8 @@ What made it affordable (700-960 lines at first, 440-570 at the end, out of 597 
 - if a picture is too expensive, distant runs of 2 lines become plain in the next one.
 
 World: heights 256×256, texture 512×512 per island (four 64 KB pages) with sea on the seams, so no run on land changes page.
+
+Lab: [voxel-textured](https://github.com/Tixul/RnD/tree/main/labs/4-voxel/voxel-textured/).
 
 ### 7.1 Distant Mountains
 
@@ -189,15 +201,19 @@ Remaining defects: palette borders in 8-pixel squares, far ground still plain wh
 
 The picture stays at 20 fps; near rock is still made of large blocks.
 
+Lab: [voxel-horizon](https://github.com/Tixul/RnD/tree/main/labs/4-voxel/voxel-horizon/).
+
 ## 8. The Other Answer: Precomputed Oblique View
 
-*Emulator only.* If turning is not needed, project the relief **offline** (oblique view, cliff faces, cast shadows), cut it into tiles, and let the hardware scroll it.
+*Console.* If turning is not needed, project the relief **offline** (oblique view, cliff faces, cast shadows), cut it into tiles, and let the hardware scroll it.
 
 - **60 fps, CPU almost free**, best readability of all.
 - A height map stays available for the game: the shadow of the helicopter follows the ground and moves away with altitude.
 - Eight directions of movement, no rotation.
 
 For most projects this is the right first choice.
+
+Lab: [voxel-oblique](https://github.com/Tixul/RnD/tree/main/labs/4-voxel/voxel-oblique/).
 
 ### 8.1 The Diorama: a Prerendered World to Live In
 
@@ -238,9 +254,11 @@ compared frame (about 4,000 per run, several seeds, including ~1,800 frames wher
 
 Video memory ends full (512 of 512 tiles): 420 for the streamed scenery, the rest shared by the actor, the HUD, the cloud and the smoke.
 
+Lab: [voxel-diorama](https://github.com/Tixul/RnD/tree/main/labs/4-voxel/voxel-diorama/).
+
 ### 8.2 A Plane over the Diorama
 
-*Emulator only.* The walker replaced by a seaplane, on a world rendered by the same program with a more tilted camera (0.34 instead of 0.42) and a relief 1.4 times higher.
+*Console* (the best-looking voxel result on hardware so far). The walker replaced by a seaplane, on a world rendered by the same program with a more tilted camera (0.34 instead of 0.42) and a relief 1.4 times higher.
 
 - **Sprite from a 3D mock-up.** A concept image is redrawn by a small model of ellipsoids and boxes, lit by its normals and projected **with the world's own projection** (line = 0.34 × y − z):
   16 headings × 3 bank angles × 2 propeller frames = 96 frames of 24 × 24 (3 × 3 tiles, 3 layers + masks, 640 bytes each). Going from 24 × 32 to 24 × 24 cut the masking cost by a quarter.
@@ -253,6 +271,8 @@ Video memory ends full (512 of 512 tiles): 420 for the streamed scenery, the res
 - **Compiler trap:** a signed byte table times a constant (`DXT[i] * 20`) is computed on 8 bits; 24 × 20 overflows. Cast to 16 bits first.
 - **Heavy frames**: if drawing took more than 118 lines, the camera waits before crossing a tile boundary (up to 3 frames), so a tile row and a fully masked plane never land in the same frame.
 - **HUD on fixed sprites**: an altimeter of six sprites that never change plus three moving marks (plane, ground under it, target height); rings as one 8 × 16 tile mirrored, with their own shadow; a counter and a clock in sprites, rewritten only when they change.
+
+Lab: [voxel-seaplane](https://github.com/Tixul/RnD/tree/main/labs/4-voxel/voxel-seaplane/).
 
 ### 8.3 Changing Screens without a Lost Frame
 
@@ -267,6 +287,46 @@ Menus and result screens first cost 2 to 4 lost frames each (26 over a full demo
 
 Also: do any one-time lookup (here, finding 21 letters in the font) before the screen is switched on.
 
+### 8.4 A World Eight Times Larger
+
+*Emulator only.* The seaplane world went from 1024 × 1024 to 4096 × 2048 pixels, same game, in a 4 MB ROM.
+
+- **Measure first.** 84 % of the cells have a tile of their own (grain, grass, foam); mirrors save 1.5 %, zlib 30 %:
+  these tiles do not compress, about 215 KB per 1024 × 1024 pixels. That is the real wall. The occlusion table is
+  264 KB for the same area, heights 64 KB, map and palettes 48 KB. The walker's paths (useless to a plane) were
+  dropped. Scrolling has no limit: it was already streamed.
+- **The world program takes a size factor**: noise at a constant feature size, houses ×F². At F = 1 it gives back
+  the original ROM to the byte (tiles, map, heights, occlusion). The console code uses masks and shifts as macros;
+  map and height indexes become 32-bit.
+- **Occlusion compressed** from 2.06 MB to 789 KB: the gap between neighbouring columns lies within −7..+7 99.4 % of
+  the time (0: 63 %, ±1: 23 %), coded on 2 bits per column plus nibbles, with an entry point every 64 columns;
+  decoded in fast RAM, the shadow reuses the plane's decoding. Tiles take 17 bits (102 816 tiles, 1.6 MB, the second
+  chip). The world need not be square.
+- **Timing trap**: the smoke of the chimneys went through all 161 houses every frame, 36 lines, 6 % of frames lost.
+  Houses filed by cells of 256 pixels, 4 cells under the camera: 7 lines.
+
+A bench compares, on every frame, the 21 × 20 cells under the camera (map and tiles in video RAM) with the generated
+world; in a "tour" mode the plane is pushed in a serpentine over the whole surface: 12 959 frames, 100 % of the cells
+seen, none wrong. Drawing median 66 lines, worst 114. **Eight times is the ceiling of a 4 MB ROM**: both chips are full.
+Lab: [voxel-giant-diorama](https://github.com/Tixul/RnD/tree/main/labs/4-voxel/voxel-giant-diorama/).
+
+### 8.5 A Diorama That Turns by Quarters
+
+*Emulator only.* The same game in a world seen from four angles: the **same ground rendered four times** on the PC
+(rotated by 90° each), OPTION turns by a quarter, the plane keeps its place and its true heading.
+
+- The ground must be **square and isotropic** (2048 × 2048 texels; the earlier 1024 × 3012 stretched ground would
+  have changed shape when turning), and the camera a power of 2 (0.25: views of 2048 × 512, masks); relief × 0.74
+  to keep the look. Four views take 2 MB (about 15 000 tiles and 97 KB of occlusion each).
+- The turn happens in the VBlank: palettes to black **and** sprites cleared, `(x, 4g) → (4g, N − x)`, heading −64,
+  420 tiles reloaded, about 5 black frames. Traps found by the bench: the breathing water, animated in VBlank, lit
+  its colours again in the black; blacking out outside the VBlank gives a half-black frame; changing the view
+  before the black gives one frame where the old and new views are mixed. The crystal mask does not depend on the
+  camera and was kept, with its animation staggered: 71 lost frames down to 5.
+
+Benches: scenery without a fault over 14 quarter turns (demo) and 20 (pad), plane masking 9 673 frames exact,
+crystals 1 797 exact. Lab: [voxel-turning-diorama](https://github.com/Tixul/RnD/tree/main/labs/4-voxel/voxel-turning-diorama/).
+
 ## 9. Budget Summary
 
 | Resource | Use |
@@ -278,7 +338,7 @@ Also: do any one-time lookup (here, finding 21 letters in the font) before the s
 | Z80 | music, particles |
 | CPU | 75 % (30 fps engine) to 95 % (20 fps engines) |
 
-The precomputed diorama of §8.1 needs something else entirely: all 512 tiles (420 streamed), 5 KB of hot code in RAM, a 2 MB ROM, no timer and no DMA; the Z80 plays the music.
+The precomputed diorama of §8.1 needs something else entirely: all 512 tiles (420 streamed), 5 KB of hot code in RAM, a 2 MB ROM, no timer and no DMA; the Z80 plays the music. The larger worlds of §8.4-8.5 fill a 4 MB ROM.
 
 ## 10. Traps
 

@@ -32,6 +32,8 @@ others. No method creates 300 *independent* objects at the same height: the limi
 again. No empty horizontal band across the whole screen is needed: only **that entry** must be
 idle.
 
+Labs: [oam-slot-reuse](https://github.com/Tixul/RnD/tree/main/labs/7-sprites/oam-slot-reuse/), [sprite-recycling](https://github.com/Tixul/RnD/tree/main/labs/7-sprites/sprite-recycling/).
+
 ### 2.1 The planning model
 
 Treat every resource (OAM entry, sprite palette) as having a **lifetime** in lines. With a guard
@@ -111,9 +113,13 @@ interrupts per frame remain, to start and to stop.
 - Hot code for the shape upload: 453 bytes unrolled, or 59 bytes in a loop for only 2 % less
   background work. Prefer the loop when RAM is short.
 
+Lab: [chained-roots](https://github.com/Tixul/RnD/tree/main/labs/7-sprites/chained-roots/).
+
 ## 4. Chaining to Publish Fewer Coordinates
 
 *Status: emulator only for the ordering method; chaining itself is confirmed on console.*
+
+Lab: [axis-chaining](https://github.com/Tixul/RnD/tree/main/labs/7-sprites/axis-chaining/).
 
 ### 4.1 One position per object
 
@@ -172,6 +178,8 @@ since OR-ing twice changes nothing.
 For real bullets, prefer the console-proven bullet plane
 ([Tilemaps and Scrolling §9](../03_Graphics/Tilemaps-and-Scrolling.md)).
 
+Labs: [grid-origin](https://github.com/Tixul/RnD/tree/main/labs/7-sprites/grid-origin/), [software-sprites](https://github.com/Tixul/RnD/tree/main/labs/7-sprites/software-sprites/).
+
 ## 6. Factoring a Common Movement
 
 *Status: emulator only.*
@@ -189,6 +197,8 @@ formations plus 64 hardware sprites ran at 60 fps. Storing tiles once per flip c
 3 to 43 % of the tiles, less as the scene gets denser.
 
 Uses: invader-style formations, starfields, swarms, large bosses made of tiles.
+
+Lab: [shared-motion](https://github.com/Tixul/RnD/tree/main/labs/7-sprites/shared-motion/).
 
 ## 7. Checklist
 

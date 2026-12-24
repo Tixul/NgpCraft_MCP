@@ -82,6 +82,8 @@ _band_isr:
         reti
 ```
 
+Labs: [palette-bands-scrolling](https://github.com/Tixul/RnD/tree/main/labs/2-colours/palette-bands-scrolling/), [palette-bands](https://github.com/Tixul/RnD/tree/main/labs/2-colours/palette-bands/).
+
 ### 3.1 Timing
 
 Start Timer1 **during line 1**, so that the interrupts fall at lines 1, 9, … 145. An interrupt at
@@ -115,6 +117,8 @@ settled:
 
 > **Use one backdrop colour for the whole picture.** It costs 0.13 dB at most (27.60 against
 > 27.73 dB), frees DMA channel 0, and lowers the cost to about 19 %.
+
+Lab: [palette-bands-diagnostic](https://github.com/Tixul/RnD/tree/main/labs/2-colours/palette-bands-diagnostic/).
 
 ### 3.4 Horizontal scrolling
 
@@ -150,6 +154,8 @@ and the interrupt routine starts with `ldb (0x23),8` to return to one interrupt 
   index in the palette table.
 
 Good for platformers and vertical shooters. Horizontal and vertical scrolling combine.
+
+Lab: [palette-bands-vertical](https://github.com/Tixul/RnD/tree/main/labs/2-colours/palette-bands-vertical/).
 
 ## 5. A Shaded Sky or Sea Behind Everything
 
@@ -188,6 +194,10 @@ The LCD is slow and the eye averages two successive frames.
   flash.
 - A variant swaps the planes on alternate lines, inverted every frame, with a byte table to
   `0x8030` by DMA ([Per-Line DMA §7](Per-Line-DMA.md)).
+- The same idea on a dither: a shadow whose pattern changes phase on every frame reads as an even
+  veil ([Visual Effects §6.1](Visual-Effects.md#61-a-veil-instead-of-a-dither)).
+
+Lab: [temporal-blend](https://github.com/Tixul/RnD/tree/main/labs/2-colours/temporal-blend/).
 
 ## 8. Fitting More Colour Combinations Into 16 Palettes
 
@@ -210,6 +220,8 @@ palette.
   palette lists its own component, repeats allowed.
 - Reordering indices to share tiles is modest on real sprite banks: 191 → 190 patterns with the
   same three palettes, 186 with six. Run it when a bank is a few tiles too large.
+
+Lab: [palette-packing](https://github.com/Tixul/RnD/tree/main/labs/2-colours/palette-packing/).
 
 ## 9. Choosing
 
