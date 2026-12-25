@@ -225,7 +225,7 @@ class ApuState(Structure):
     ]
 
 
-AUX_STATE_VERSION = 1
+AUX_STATE_VERSION = 2   # 2: the volume fields hold the attenuation STEP (0..15)
 
 
 class AuxState(Structure):
@@ -1737,6 +1737,13 @@ class NativeMachine:
         buf = (c_uint16 * n)()
         got = self._lib.ngpc_get_framebuffer(self._h, buf, n)
         return list(buf[:got])
+
+    def framebuffer_bytes(self) -> bytes:
+        """The same picture as raw little-endian u16, without building 24 320 ints: for
+        keeping one per frame (the rewind history)."""
+        buf = (c_uint16 * (SCREEN_W * SCREEN_H))()
+        self._lib.ngpc_get_framebuffer(self._h, buf, SCREEN_W * SCREEN_H)
+        return bytes(buf)
 
     def set_battery_ram(self, data: bytes | None) -> None:
         """The coin cell: the RAM the console had when it was last switched off.

@@ -73,7 +73,7 @@ the code-in-RAM figures.
 | Precomputed diorama: seaplane, screen changes without a lost frame | console | 30-65 % at 60 fps | [§8.2-8.3](Voxel-Terrain.md) |
 | Precomputed diorama 8 × larger, compressed occlusion | emulator only | drawing median 66 lines | [§8.4](Voxel-Terrain.md) |
 | Precomputed diorama turning by quarters | emulator only | ~5 black frames per turn | [§8.5](Voxel-Terrain.md) |
-| Probe of when the video chip reads a register | emulator only (made for a console photo) | diagnostic | [Per-Line DMA §10](Per-Line-DMA.md#10-probing-when-the-video-chip-reads-a-register) |
+| Probe of when the video chip reads a register | console | diagnostic | [Per-Line DMA §10](Per-Line-DMA.md#10-probing-when-the-video-chip-reads-a-register) |
 | Rippling reflection, table computed by the Z80 | emulator only | ~0 (Z80 ~22 % at worst) | [Per-Line DMA §11](Per-Line-DMA.md#11-a-rippling-reflection-computed-by-the-z80) |
 | Falling sand simulated by the Z80 | emulator only | copies of the changed chunks (C: all of it, 1.6 × slower) | [Z80 §12](Z80-Coprocessor.md#12-falling-sand-simulated-by-the-z80) |
 | Demo effects (plasma, tunnel, bars) by the Z80 | emulator only | ~0 (Z80 48-68 %) | [Z80 §13](Z80-Coprocessor.md#13-demo-effects-computed-by-the-z80) |

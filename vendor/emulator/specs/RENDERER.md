@@ -186,7 +186,8 @@ reset values (the rest of the K2GE register range remains 0).
 
 The native line-by-line renderer takes the latched display registers from the
 start-of-line raster snapshot, but reads **the window registers live** — the value
-standing as the line finished, like the palettes, the VRAM and the OAM.
+standing as the line finished, like the VRAM and the OAM. Colours are read later still
+(see 6.1.2).
 
 Sourced by omission, and the omission is systematic: the K2GE Tech Ref attaches an
 explicit *"reflected/displayed in the next line being drawn"* caution to `0x8012`
@@ -208,6 +209,19 @@ Gate: `tests/test_window_is_live.py` — which also pins the OTHER half (a mid-f
 `S1SO.V` write must still land on the NEXT line), because "make everything live" would
 satisfy the window test and break every scroll split in every game.
 
+#### 6.1.2 Colours are read when the dot leaves the chip
+
+Measured on a console (2026-12-25, `sonde_mi_ligne`), native core only. The K2GE composes
+line N while it outputs line N-1 (`RAS.V` then reads N+1), and it looks a colour up as each dot goes out: 2 clocks per
+dot, the first one about 8 clocks (±4) after `RAS.V` changes. A palette or backdrop write in
+the middle of a line therefore recolours the rest of the line being output: old colour on the
+left, new one on the right. Between clocks 330 and 515 of the line, nothing is cut. Scroll,
+priority and the window keep one value per line.
+
+`render_scanline` keeps the palette address of every dot (`Machine::out_px`);
+`flush_palette_writes` recolours the dots not yet output.
+Gate: `tests/test_palette_mid_line.py`.
+
 ### 6.2 NEG invert
 
 When bit 7 of `0x8012` is set, every 4-bit RGB component of every
@@ -222,6 +236,12 @@ silicon delivers pixels to the LCD.
     color in the backdrop block at `0x83E0..0x83EF`
   - any other pattern → disabled, fill with `K2geColor(0, 0, 0)`
     (cold-start screen is black on real hardware)
+  - **latched per line** (K2GE-208, K2GE Tech Ref § 4-6 *"reflected from the next
+    line"*; since 2026-12-16): the value standing as the line OPENS, kept in
+    `Machine::bgc_log` next to the 0x8000-0x803F snapshot. A write during line N
+    colours line N+1 onward. Before, it was read live at the end of the line.
+    Infinity Cure's H-blank handler writes `0x8035` and `0x8118` with the same
+    convention, which this keeps in phase (`tests/test_bgc_next_line.py`).
 - Backdrop block: 8 colors × 2 bytes each at `0x83E0..0x83EF`.
   Indexed by BGC bits 2..0 (0..7). Format: little-endian 12-bit 0BGR
   same as every other K2GE palette entry.
@@ -333,7 +353,8 @@ mutates the row arrays in place — no architecture changes needed.
 
 ## 11. Not modeled yet
 
-- Mid-frame raster IRQ palette / OAM / tilemap swaps (M3 timing).
+- Mid-frame raster IRQ palette / OAM / tilemap swaps, in this Python reference renderer only. The
+  native core models them, colours to the dot (6.1.2).
 - K1GE compat mono mode (`MODE` bit 7 = 1) — decoded but not rendered.
 - PNG export (optional Pillow-backed follow-up).
 - Multi-tile atlas view (`--tiles N..M`) bridging `tile-view` and

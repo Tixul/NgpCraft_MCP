@@ -303,8 +303,8 @@ copy per frame.
 **The rule that makes it work: a band with no sprite around the split.** During the copy the
 OAM is half A, half B. That is harmless as long as no sprite of either band touches the lines
 the copy crosses: an A sprite there is already drawn, a B sprite has not started. The same
-empty lines absorb the delay that OAM writes during display add to the drawing of a line (too
-many sprites on such a line and some disappear: Character Over, bit 7 of `0x8010`). The
+empty lines hide the sprites that the copy itself makes the chip lose (more than 19 accesses to
+video RAM in a line: Character Over, §4). The
 reference demo leaves 16 empty lines: band A ends at line 63, band B starts at 80, comparator 76.
 
 | Refinement | Why |
@@ -366,8 +366,17 @@ Result: worst measured scene 58 / 64, off-screen enemy indicators included
   Tile RAM is persistent; avoid unnecessary re-uploads in the main loop.
 - **Tile base conflicts:** ensure sprite tile base does not overlap with
   tilemap tile base or system font (SYSFONTSET writes slots 0..255). Tile VRAM is shared.
-- **Character Over:** if `HW_STATUS & 0x80` fires, too many sprites overlap
-  on one scanline. Reduce overlap or use priority to hide lower-priority sprites.
+- **Character Over** (`HW_STATUS & 0x80`) comes from **accesses to video RAM during the
+  display**, not from sprites that overlap. Measured on a console (2026-12-24 and 25):
+  - up to 19 word accesses in a displayed line, nothing is lost. Each access beyond that removes one
+    sprite from the next line, starting from the **end** of the OAM list (20 accesses: 1 sprite,
+    21: 2, 31: 12);
+  - reads count like writes, a 32-bit access counts as two, and micro-DMA counts like the CPU.
+    Palettes and video registers never count;
+  - the flag rises at 19 accesses (sometimes 18) and drops at the end of VBlank.
+
+  Fix: move tile, map and OAM copies to VBlank, or spread them so that no displayed line
+  gets more than 18 accesses. Put the sprites that must never vanish first in OAM.
 
 ---
 
@@ -955,9 +964,9 @@ ngpc_gfx_set_palette(GFX_SCR1, 0u,
   drawing the dead object's old tile at its old position. These invisible-to-logic
   "zombie" slots accumulate until the pool is full — so you exhaust the 64-slot budget
   with only a handful of *live* objects actually visible.
-- Distinguishing it from the per-scanline limit: the per-scanline cap (`HW_STATUS &
-  0x80`, "Character Over", §4) drops sprites that *overlap on the same line* and they
-  reappear when they separate. A slot leak is permanent and independent of position —
+- Distinguishing it from Character Over (`HW_STATUS & 0x80`, §4): that one drops the last
+  sprites of the list on a few lines, only while the program accesses video RAM during the
+  display, and they come back on the next frame without such accesses. A slot leak is permanent and independent of position —
   the count only ever goes up. Dump OAM (`ngpc_emu_oam_info`) and compare occupied
   slots against the number of entities your logic thinks are alive; a large gap = leak.
 - Fix: enforce one of the two despawn disciplines in §3.2/§3.3 — either hide the slot
@@ -1271,7 +1280,7 @@ re-arm in VBlank.
 | Free tile slots | 128-511 | SYSFONTSET writes 0..255; user tiles load after |
 | Max sprites HW | 64 | hard limit |
 | Max visible colors / tile | 3 + transparent | 2bpp, index 0 = transparent |
-| Character Over | `HW_STATUS & 0x80` | too many sprites on one scanline |
+| Character Over | `HW_STATUS & 0x80` | more than 19 video RAM accesses in a displayed line (§4) |
 
 ---
 

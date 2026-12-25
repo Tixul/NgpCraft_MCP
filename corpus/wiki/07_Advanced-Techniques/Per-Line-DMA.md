@@ -71,17 +71,23 @@ consumed exactly once, but the effect of entry *k* depends on the register:
 | Register | When the new value is used | Entry written at the pulse of line *k* shows on |
 |---|---|---|
 | Scroll `0x8032..0x8035`, sprite offset `0x8020/21`, plane priority `0x8030` | next line drawn | line *k + 1* |
-| Palette entries, window `0x8002..0x8005`, outside colour `0x83F0`, backdrop `0x83E0` | read while the current line is still being produced | line *k* |
+| Window `0x8002..0x8005` | read while the current line is still being produced | line *k* |
+| Palette entries, backdrop `0x83E0`, outside colour `0x83F0` | read when each dot leaves the chip, one line after it was composed | line *k − 1*, from a few dots after its left edge to its right edge, then the first dots of line *k* |
 
 Practical form, with a 152-entry table armed during VBlank (entry 0 goes out at line 198,
 entry 1 at line 0, and so on):
 
 - scroll-type registers: table entry *i* is screen line *i*;
-- colour and window: table entry *i* is screen line *i − 1*: shift the table by one.
+- window: table entry *i* is screen line *i − 1*: shift the table by one;
+- colours: table entry *i* is screen line *i − 2*, except its first dots: shift the table by two.
 
-This was measured on an emulator that models latching, then checked by eye on hardware through
-several test programs. If a gradient and a scroll split must line up, build a one-line test
-pattern and look at it on a console.
+**What was measured on a console** (2026-12-25, §10): scroll, priority and window take one value per
+line; a colour is read dot by dot, on the line before the one being composed. **What comes from
+the emulator**: the exact position of the DMA write in the line, so the width of the
+strip on the left that keeps the previous colour (8 to 20 dots). On a smooth gradient that strip is
+invisible. Between two very different colours it shows as a small step near the left edge, and no
+per-line DMA on the H-blank pulse removes it. If a colour and a scroll split must line up, build
+a one-line test pattern and look at it on a console.
 
 Consequence of the missing pulse at line 151: anything that must change *for the last line
 only* cannot be done by a per-line flow. See the vertical scroll case in
@@ -271,7 +277,7 @@ Lab: [self-clocked-dma](https://github.com/Tixul/RnD/tree/main/labs/1-per-line/s
 
 ## 10. Probing When the Video Chip Reads a Register
 
-*Status: emulator only; a console photo of the same ROM is the test.*
+*Status: console (one photo, 2026-12-25).*
 
 Question: at which moment of a line does the video chip read the back colour (`0x83E0`), a palette
 colour, a scroll register (`0x8034`), the plane priority (`0x8030`) and the window (`0x8004`)? Lab:
@@ -279,17 +285,30 @@ colour, a scroll register (`0x8034`), the plane priority (`0x8030`) and the wind
 
 Set-up: five bands of 24 lines, one per register. On every line, as soon as the line counter `0x8009`
 changes, the CPU writes value A, waits D loops, then writes value B. D runs from 0 to K − 1 over 22
-lines, where K = loops per line, measured at start-up (37 with the probe copied to RAM, 26 from the
-cartridge).
+lines, where K = loops per line, measured at start-up (32 on the console, with the probe copied to RAM).
 
 How to read the picture:
 
 - a **diagonal** edge between A and B = the register is read pixel by pixel;
 - a **step** = the register is read once per line; the height of the step tells the moment.
 
-On the emulator every register is read once per line: 21 lines show B, the 22nd shows A (read at the
-change of line). The window is read just **after** that change. If a console shows a diagonal instead,
-a timer-paced DMA could write a register at a chosen pixel.
+Result on the console:
+
+| Register | Picture | Meaning |
+|---|---|---|
+| Backdrop `0x83E0`, palette colour `0x830A` | diagonal | read dot by dot: the old colour stays on the left, the new one shows on the right |
+| Scroll `0x8034`, priority `0x8030`, window `0x8004` | no cut | one value per line |
+
+- **Speed**: 2 clocks per dot (1.96 measured over 22 lines). The 160 dots take 320 of the 515 clocks
+  of a line. The first dot leaves about 8 clocks (±4) after `0x8009` changes.
+- **Which line**: the chip composes a line while it sends out the previous one. When `0x8009` changes
+  to *V*, the screen starts showing line *V − 2*.
+- **To change a colour without a cut**, write it between 330 and 515 clocks after `0x8009` changes.
+- **To cut on purpose**, write at `8 + 2 × x` clocks for dot *x*. Expect an edge that shakes by several
+  dots: a polling loop does not see the change of `0x8009` at the same clock on every line.
+- A `djnz` in RAM that jumps to itself takes 14 clocks.
+
+The NgpCraft emulator draws the same picture since its core of 2026-12-25. Older ones only show steps.
 
 Trap: the library has no 32-bit division (`C9H_divlu` is missing); keep the computations in 16 bits.
 

@@ -46,7 +46,9 @@ void ngpc_raster_parallax(plane, bands, count, base_x);
 ```
 
 Video registers are updated mid-frame via the Timer0 HBlank interrupt.
-The K2GE applies changes immediately on the next scanline.
+Scroll, sprite offset and plane priority apply from the next line drawn. Colours apply at
+once, even in the middle of a line: they are read dot by dot (measured on a console, see
+[Per-Line DMA §10](../07_Advanced-Techniques/Per-Line-DMA.md#10-probing-when-the-video-chip-reads-a-register)).
 
 Parallax example:
 

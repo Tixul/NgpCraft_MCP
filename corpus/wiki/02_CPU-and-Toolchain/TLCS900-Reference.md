@@ -1743,6 +1743,25 @@ cartridge wait, not from the multiplier.
   addresses.**
 - A data read from the BIOS ROM costs one bus cycle more than the same read from RAM.
 
+**Code running from RAM** (console, 2026-12-25). A data access waits for the prefetch already under
+way, so the same instruction can cost 2 cycles more or less depending on its address:
+
+| Instruction, in RAM | cycles |
+|---|---|
+| `ld (xde),r`, any size | 10 |
+| `ld (xde+2),wa` at an even / odd address | 10 / 12 |
+| `ld wa,(xde+2)` at an even / odd address | 12 / 10 |
+| `ret` | 20 |
+| `jrl` | 2 more than `jr`, taken or not |
+| `djnz` jumping to itself | 14 |
+| `bit n,(xde)` / `set n,(xde)` | 14 / 16 |
+| `ldirw`, *n* words, RAM to RAM | 14 *n*, no start cost |
+| the same `ldirw` run from the cartridge | 14 *n* − 2 |
+| `ldiw` | 18 |
+
+A micro-DMA transfer takes 16 cycles for a byte or a word, 20 for 32 bits, 20 for a word read from the
+cartridge.
+
 ### 38.7 Reading back the CPU's I/O page
 
 - **Write-only registers read `FFH`**, not the value written: `B0CS`-`B3CS`, `BEXCS`

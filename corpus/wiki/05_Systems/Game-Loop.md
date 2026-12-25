@@ -1007,7 +1007,8 @@ Toggle: `#define NGP_PROFILE_RELEASE 1` before including headers.
 
 ```
 VRAM writes     : during VBlank window OR via ngpc_vramq. NOT during active render.
-                  Active render VRAM access -> Character Over (graphics glitch).
+                  More than 19 accesses in a displayed line -> Character Over
+                  (sprites vanish on the next line).
 OAM flush       : LDIRW shadow -> 0x8800 in VBlank ISR. Never write OAM mid-frame.
                   Flushing OAM in the main loop AFTER the VBlank sync (rather than
                   inside the ISR) keeps frame timing deterministic; either is valid.

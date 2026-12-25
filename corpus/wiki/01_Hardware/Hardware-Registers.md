@@ -250,7 +250,7 @@ Enable interrupts: `__asm("ei");`
 | `HW_FRAME_RATE` | `0x8006` | u8 | **DO NOT MODIFY** (0xC6 at reset) |
 | `HW_RAS_H` | `0x8008` | u8 | Horizontal raster position (read-only) |
 | `HW_RAS_V` | `0x8009` | u8 | **Raster line** (0-151 visible, 152-198 VBlank). ⚠️ It counts the line the K2GE is **preparing**, one ahead of the line on screen: in the HBlank interrupt that precedes line N it already reads N (measured on console, 2026-12-16) |
-| `HW_STATUS` | `0x8010` | u8 | Bit7=CharOver, Bit6=VBlank (read-only) |
+| `HW_STATUS` | `0x8010` | u8 | Bit7=CharOver (too many video RAM accesses in a displayed line, cleared at the end of VBlank), Bit6=VBlank (read-only) |
 | `HW_LCD_CTL` | `0x8012` | u8 | Bit7=LCD inversion, Bit2-0=border color |
 | `HW_GE_MODE` | `0x87E2` | u8 | **DO NOT MODIFY** (0=K2GE color) |
 
@@ -531,7 +531,8 @@ VRAM updates                          : ~20,000 cycles (ideally in VBlank)
 Margin                                : ~30,000 cycles
 ```
 
-> **Important:** VRAM access during active render can cause Character Over (graphics glitch).
+> **Important:** more than 19 VRAM accesses in one displayed line cause Character Over: sprites
+> disappear on the next line ([Sprites and OAM](../03_Graphics/Sprites-and-OAM.md), §4).
 > Concentrate VRAM writes in VBlank or use the VRAM queue.
 
 ### 12.2 RAM budget

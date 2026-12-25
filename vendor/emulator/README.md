@@ -15,6 +15,13 @@ Instruction coverage is checked the same way: a sweep of a 90-cartridge corpus, 
 driven for 400 frames, currently finds **no ROM stopped by a missing opcode**. That sweep
 is a feature you can run yourself — see [ROM analysis](#rom-analysis).
 
+Hardware behaviour is checked against the console itself. Small test ROMs run on a real
+Neo Geo Pocket Color, and the core is corrected to match what the screen shows: CPU
+results (division overflow, interrupt frames, undefined opcodes), the bus and wait-state
+timing, interrupt and timer registers, what each I/O register reads back, and the raster
+line counter. Each correction comes with a test that fails on the old behaviour
+(`tests/test_conformite_console.py`, `tests/test_conformite_cpu.py`).
+
 <img width="1076" height="761" alt="emulateur01" src="https://github.com/user-attachments/assets/24dd060d-5b35-4ef6-83dd-916a618ba244" />
 
 ## Available versions
@@ -23,9 +30,22 @@ is a feature you can run yourself — see [ROM analysis](#rom-analysis).
 | --- | --- |
 | Desktop | Python/Qt application described below; standalone builds in [Releases](https://github.com/Tixul/Ngpcraft_emulator/releases). |
 | Libretro 0.4 | [RetroArch core](libretro/README.md), with sources and a [Windows x64 prebuilt](libretro/prebuilt/windows-x86_64/). Compiles the same `cpp/` sources and `hle_bios/` firmware as the desktop. Supports **RetroAchievements** (existing Neo Geo Pocket sets) and cheats. |
-| Android 1.3 | [Native Android application](android/README.md), Android 7.0+, universal signed APK. Can be launched from frontends such as ES-DE and Daijishō. Prepared for manual publication in Releases. |
+| Android 1.6 | [Native Android application](android/README.md), Android 7.0+, universal signed APK. Can be launched from frontends such as ES-DE and Daijishō. Prepared for manual publication in Releases. |
+| Nintendo Switch 0.1 | [Native homebrew application](switch/README.md) (`.nro`) for a Switch running custom firmware, **without RetroArch**. Built from source with devkitPro; see [switch/README.md](switch/README.md). |
 
 Android sources are maintained separately; this repository contains its installation notes, while APKs are distributed as release assets. Android and Libretro use the same emulation core and clean-room HLE BIOS as the desktop.
+
+**Nintendo Switch.** The Switch version is a small SDL2 + libnx shell that compiles the libretro core's source (`libretro/libretro/libretro.cpp`) directly. Saves, save states, hardware timing and the link cable therefore behave as in the libretro core. Its interface follows the desktop's: the same dark theme, a library with auto-rendered covers, favourites and sorting, a Resume page and a Settings page. It also has:
+
+- your official BIOS, picked anywhere on the SD card whatever its file name, with a full boot through the BIOS. The clean-room HLE BIOS is used when there is none.
+- one coin cell shared by every game, as on the desktop: the BIOS settings are kept, and the clock keeps running while the Switch is off.
+- a game resumes where you left it when you open it again.
+- every button can be remapped, one by one or in a guided sequence: rewind (20 seconds), fast-forward (×2 to ×8), and save and load state. Loading a state asks for confirmation first.
+- the desktop's screen filters and colour profiles.
+- the link cable over the network, compatible with the PC version.
+- the desktop's six interface languages, following the Switch's system language.
+
+Games go in `sdmc:/switch/ngpcraft/roms/`. Installation, the SD card layout and build steps are in [switch/README.md](switch/README.md).
 
 **Android and frontends.** Since 1.3 the app is `io.github.tixul.ngpcraft`, and frontends launch `io.github.tixul.ngpcraft/.MainActivity`. It accepts the game as a `content://` URI or a path, with or without `android.intent.action.VIEW`, or as the RetroArch-style `ROM` extra. Quitting the game returns to the frontend. A plain path is read through the ROM folder chosen in the app, which does not ask for access to all files. Ready-made commands for Daijishō and ES-DE are in [android/README.md](android/README.md#launching-from-a-frontend-es-de-daijishō).
 
@@ -82,9 +102,10 @@ Android sources are maintained separately; this repository contains its installa
 - **Video recording with sound** — the ⏺ button beside GIF records an **MP4** (640 × 608,
   pixels kept sharp, the game's music and effects included) until you click it again, up
   to ten minutes. It is recorded in game time, so fast-forward and slow motion still give
-  a real-speed video, and the sound stays on the picture. Needs
-  [ffmpeg](https://ffmpeg.org) on the `PATH`; without it, the sound alone is saved as a
-  `.wav`. Files go to the screenshot folder.
+  a real-speed video, and the sound stays on the picture. With
+  [ffmpeg](https://ffmpeg.org) on the `PATH` (or `ffmpeg.exe` placed beside the emulator)
+  you get an MP4; without it, an `.avi` that every common player reads (bigger, at twice
+  the console's size). Files go to the screenshot folder.
 - **Screenshots** (`F12`, folder configurable), **FPS overlay**, and a **player toolbar**
   that can auto-hide when the mouse goes still and reappear on the next move (optional).
 - **Controller support (beta, not yet hardware-tested)** — cross-platform game pads via
@@ -963,10 +984,18 @@ numbers are in [`hw_calibration/`](hw_calibration/README.md).
 | `irq_transparent_queue` — an interrupt is **transparent** to the interrupted stream's bus state (queue/debt saved on delivery, restored on `reti`) | **on** | `cpu_calib_v19` (silicon, 2026-08-29). Without it the ISR's cycles **refill the interrupted code's queue**, so an interrupt made the interrupted code *cheaper* (−0.574 cy/instruction) — impossible, since during the ISR the bus is fetching the ISR's own bytes. ⚡ v19 measures the per-interrupt cost against how bus-bound the interrupted loop is: **112.6 / 112.0 / 110.7 / 110.5**, contrast **+1.5**, where both overlap models predicted **+18.0** and **+11.6**. Armed, our contrast is **−1.2**. ⛔ And `branch_taken_extra` is **not** charged on a transparent `reti`: it models queue *refill*, and a restored queue is not refilled |
 | `ldir_cost` / `ldirw_cost` — per iteration of the byte / word block copy | **14 / 14** | `cpu_calib_v20` and `v21` on silicon: a `ldirb` **and** a `ldirw` both cost **14,0x cy per iteration** RAM→RAM — exactly Appendix B (3), `7n + 1` **states**. ⚠️ Our long-standing **18** was not wrong, it was **mis-attributed**: fitted against the reference HiColor copier, which copies **ROM → VRAM**, it carried 14 (the instruction) **+ 4** (the price of reading its source over the cart's **8-bit** bus). Applying it to every transfer made us **29 % too expensive** on any RAM→RAM or RAM→VRAM copy — most of what games do |
 | `block_cart_src_per_byte` — extra cycles per byte a block transfer reads **from the cart** | **2** | `cpu_calib_v21`, four paths of the same `ldirw`: RAM→RAM **14,04**, RAM→VRAM **14,12** (the destination costs **nothing**, +0,08), ROM→RAM **18,16**, ROM→VRAM **18,16** — the **source** carries all of it, +4,12 per word iteration, and the two effects are **additive** (+4,20 predicted). ⛔ The **byte** form's 2 cy is *derived* from the word measurement (4 ÷ 2), not measured directly |
-| `vram_wait` — cycles per **data access** to display RAM **during active display**, **block copies excluded** | **10** | `cpu_calib_v3` on silicon: **VWR 452** against **MEM 471**. Shipped at 0 until 2026-08-30, where VWR read **503** (+11.3 %) — and worse, a VRAM write cost *less* than a RAM write, since VRAM is excluded from `charge_data_access`. ⚡ **Per ACCESS, not per byte** — `cpu_calib_v20` page 3, silicon: a word write and a byte write to VRAM both cost **2,95 cy** more than the same write to RAM, ratio **1,00**. v3 could not tell (it only writes bytes, where the two forms coincide). The two shots agree on the value (2,74 and 2,95 cy/write) ⇒ **10**, which balances both (v3 −0,9 %, v20 +1,3 %). ⛔ **Not charged during a block transfer** (`in_block_copy`), and `cpu_calib_v21` says why: on a block copy the **destination costs nothing at all** — RAM→RAM 14,04 against RAM→VRAM 14,12, a difference of +0,08. The K2GE throttle is real on an isolated write and simply does not bite there. (Billing it anyway made the reference HiColor copier drift off its 4120-cycle slice and corrupt one line per band; `test_hicolor_copier_phase` catches it.) |
+| `vram_wait` — cycles per **data access** to display RAM **during active display**, **block copies excluded** | **4** (10 until 2026-12-16) | `cpu_calib_v3` on silicon: **VWR 452** against **MEM 471**. Shipped at 0 until 2026-08-30, where VWR read **503** (+11.3 %) — and worse, a VRAM write cost *less* than a RAM write, since VRAM is excluded from `charge_data_access`. ⚡ **Per ACCESS, not per byte** — `cpu_calib_v20` page 3, silicon: a word write and a byte write to VRAM both cost **2,95 cy** more than the same write to RAM, ratio **1,00**. v3 could not tell (it only writes bytes, where the two forms coincide). The two shots agree on the value (2,74 and 2,95 cy/write) ⇒ **10** balanced both under the old credit model (v3 −0,9 %, v20 +1,3 %). ⛔ **2026-12-16: 10 → 4.** By then the core billed the 10 in full (7,08 cy per write on v20, VWR 422 on v3); 4 gives 2,99 and 449 — and 4 is also the measured VRAM *read* wait (v23). `tests/test_hwcal_silicon_corpus.py`. ⛔ **Not charged during a block transfer** (`in_block_copy`), and `cpu_calib_v21` says why: on a block copy the **destination costs nothing at all** — RAM→RAM 14,04 against RAM→VRAM 14,12, a difference of +0,08. The K2GE throttle is real on an isolated write and simply does not bite there. (Billing it anyway made the reference HiColor copier drift off its 4120-cycle slice and corrupt one line per band; `test_hicolor_copier_phase` catches it.) |
+
+Since 2026-12-25 the model also follows four more console ROMs: code running from **RAM** (each access
+waits for the prefetch already under way), block copies started from RAM or from the cartridge, sprites lost to
+video RAM traffic, and the length of a micro-DMA transfer (16 clocks for a byte or a word, 20 for 32 bits or a word
+read from the cartridge). The rules are in `Machine::bus_shape` (`cpp/src/machine.hpp`).
+A fifth ROM, `sonde_mi_ligne`, showed when a colour is read: as each dot leaves the chip, 2 clocks per dot. A colour
+written in the middle of a line therefore splits the line on screen, which is two lines above the value read in
+`RAS.V`. Scroll, plane priority and the window keep one value per line.
 
 **Where this lands.** Against 26 silicon measurements from five calibration ROMs, the model
-is at **0.18 % mean error, 0.77 % worst case** — every one of the 26 cells now under 1 %.
+is at **0.14 % mean error, 0.46 % worst case** — every one of the 26 cells under 1 %.
 Before this campaign: 4.78 % and 12.31 %. Re-run it with `python hw_calibration/corpus_gate.py`.
 
 ⚡ **And the interrupt path now lands on the official tables to the cycle.** Appendix B for
@@ -1539,6 +1568,10 @@ second tap still moves exactly 15 frames. The strip shows `×4` while it ramps, 
 picture that suddenly runs eight times faster with nothing on screen to say so reads as a
 glitch.
 
+**You see the game run backwards.** Every step of a held rewind, every single-frame step and
+every position of the strip shows the picture that was really on screen at that moment: each
+snapshot keeps its picture (compressed) beside the console's state.
+
 **Or drag the strip** to go straight to a moment instead of feeling your way there. It floats
 **over** the bottom of the picture — never in the layout, because there it took space and the
 image shrank the moment you touched rewind and grew back when you let go — and it shows where
@@ -1563,9 +1596,13 @@ nobody thinks in, it sat on the thing you were trying to look at, and it never a
 question you actually have while the key is down — how close you are to the end of the
 buffer.)
  Buffer length is set in **Settings ▸ General ▸ Rewind
-buffer**: **Off**, or 10 / 20 / 30 seconds. Each snapshot is ~48 KB, so the cost is roughly
-**10 s ≈ 29 MB, 20 s ≈ 58 MB, 30 s ≈ 86 MB** of RAM held while a game runs (Off = no cost).
+buffer**: **Off**, or 10 / 20 / 30 seconds. Each snapshot is ~51 KB plus its picture (about 5 KB), so the cost is roughly
+**10 s ≈ 33 MB, 20 s ≈ 66 MB, 30 s ≈ 99 MB** of RAM held while a game runs (Off = no cost).
 The default is 10 s.
+
+**Rewind picture**, just below, is for older PCs: **Full** (every frame, the default), **Light**
+(15 pictures per second: the game still goes back frame by frame, the image follows in small
+jumps) or **Still** (the image does not move until you let go, and nothing is kept for it).
 
 What it restores is the same thing a **save state** restores: the CPU plus the whole working
 image (I/O, RAM, VRAM). That means the **visible frame and game memory come back exactly**,

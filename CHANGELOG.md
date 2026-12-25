@@ -3,6 +3,15 @@
 
 ## Unreleased
 
+- **Vendored emulator core updated (2026-12-25): new console measurements.** DLL SHA-1 `ce7f426d`. Sprites are lost when a program
+  makes more than 19 video RAM accesses in a displayed line (Character Over, flag at `0x8010`); a colour changed in the middle of a
+  line splits that line; video RAM accesses, code running from RAM and micro-DMA transfers take the time measured on the console.
+  The vendored emulator docs are synced too.
+- **Corpus corrected with the same measurements.** `Sprites-and-OAM` §4: Character Over comes from video RAM accesses, not from
+  sprites that overlap on a line. `Per-Line-DMA` §3: a colour written by per-line DMA shows one line earlier than stated, and §10 now
+  gives the console result of the mid-line probe. `TLCS900-Reference` §38.6: cycle table for code in RAM. `DMA` §12.8: length of a
+  transfer. Also `Effects-and-Raster`, `Hardware-Registers`, `Game-Loop`, `Overview`.
+
 - **Corpus: checking pass on the Advanced Techniques pages (2026-12-24).** Every section now links its lab or test game in the RnD
   repository (48 lab links added to the sections written on 21/12, GALERIE / SILLAGE on `Realtime-Rendering` §6-10, the scaled
   opponents on §3). `Z80-Coprocessor` §1: the jobs of 24/12 added to the table (sand, demo effects, reflection, sound effects,

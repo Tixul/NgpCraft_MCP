@@ -923,6 +923,11 @@ Micro-DMA sources confirmed on a real console, besides work RAM:
   does something else (Audio, The Z80 Beyond Music). Each DMA read briefly holds the Z80.
 - **One word per line can set two adjacent byte registers** (PO.H + PO.V at `0x8020`,
   SCR X + Y at `0x8032`/`0x8034`): one transfer, both values change on the same line.
+- **Length of a transfer** (measured on a console, 2026-12-25): 16 clocks for a byte or a word, 20 for
+  32 bits, 20 for a word read from the cartridge. The CPU is stopped for that time. One word per line
+  costs about 3 % of the CPU.
+- **To tiles, maps or OAM during the display**, each transfer counts as a video RAM access for Character
+  Over, like a CPU access (32 bits = 2).
 - Whatever the source, Timer0 only sees H-blank pulses if `0x8000` keeps HI.E (`0xC0`).
 
 ## 13. Raster Table Build Cost
